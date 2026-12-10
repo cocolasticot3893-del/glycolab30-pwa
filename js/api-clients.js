@@ -81,14 +81,19 @@ window.GlycoAPIs = (function () {
     const existing = await listRes.json();
 
     const existingCodes = new Set();
-    let templateItem = null;
     for (const item of existing || []) {
-      const code = item.content?.code || item.code || item.name;
-      if (code) existingCodes.add(code);
-      if (item.type === "INPUT_FIELD" && item.content?.type === "NUMERIC" && !templateItem) {
-        templateItem = item;
+      if (item.type === "INPUT_FIELD" && item.content?.code) {
+        existingCodes.add(item.content.code);
       }
     }
+
+    const metaByCode = {
+      CGMNuit:        { aggregate: "AVERAGE", icon: "mdi-weather-night",    color: "#141413" },
+      CGMCV:          { aggregate: "AVERAGE", icon: "mdi-chart-bell-curve", color: "#1D54B8" },
+      ScoreGI:        { aggregate: "MAX",     icon: "mdi-stomach",          color: "#E04624" },
+      GlucidesVeloGH: { aggregate: "AVERAGE", icon: "mdi-bike",             color: "#1B7A4E" },
+      GlucidesJour:   { aggregate: "SUM",     icon: "mdi-food-apple",       color: "#C9820B" }
+    };
 
     const report = [];
     for (const spec of CUSTOM_FIELDS_SPEC) {
@@ -96,32 +101,31 @@ window.GlycoAPIs = (function () {
         report.push({ code: spec.code, status: "exists" });
         continue;
       }
-      const payload = templateItem
-        ? {
-            type: "INPUT_FIELD",
-            name: spec.name,
-            description: spec.description,
-            content: {
-              ...templateItem.content,
-              code: spec.code,
-              name: spec.name,
-              description: spec.description,
-              units: spec.units,
-              type: "NUMERIC"
-            }
-          }
-        : {
-            type: "INPUT_FIELD",
-            name: spec.name,
-            description: spec.description,
-            content: {
-              code: spec.code,
-              name: spec.name,
-              description: spec.description,
-              units: spec.units,
-              type: "NUMERIC"
-            }
-          };
+      const m = metaByCode[spec.code] || { aggregate: "AVERAGE", icon: "mdi-chart-line", color: "#141413" };
+      const payload = {
+        type: "INPUT_FIELD",
+        visibility: "PRIVATE",
+        name: spec.name,
+        description: spec.description,
+        image: null,
+        content: {
+          code: spec.code,
+          type: "numeric",
+          aggregate: m.aggregate,
+          units: spec.units,
+          min: spec.min ?? null,
+          max: spec.max ?? null,
+          icon: m.icon,
+          color: m.color,
+          gauge: false,
+          prefix: "",
+          suffix: "",
+          convert: "",
+          link: "",
+          script: null,
+          example: ""
+        }
+      };
 
       const postRes = await fetch(`${ICU_BASE}/athlete/${encodeURIComponent(id)}/custom-item`, {
         method: "POST",
@@ -448,3 +452,4 @@ Description utilisateur : ${textDescription || "(voir photo jointe)"}`;
     estimateMealWithGemini
   };
 })();
+
