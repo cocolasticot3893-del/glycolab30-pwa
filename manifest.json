@@ -1,0 +1,19 @@
+{
+  "name": "GlycoLab 30 — Pilotage CGM & Digestion Endurance",
+  "short_name": "GlycoLab 30",
+  "description": "Application dual-device (Pixel 7 & PC) de pilotage FreeStyle Libre 2 sur 30 jours, calibration glucidique, digestion GI et synchronisation Intervals.icu.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F4F1EA",
+  "theme_color": "#141413",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
