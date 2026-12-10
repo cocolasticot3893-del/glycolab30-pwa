@@ -378,7 +378,7 @@ window.GlycoAPIs = (function () {
     if (!apiKey || !apiKey.trim()) {
       throw new Error("Ajoutez votre clé API Gemini dans l'onglet 05 // Labo & Sync (stockée uniquement en local sur votre appareil).");
     }
-    const mdl = model || "gemini-2.5-flash";
+    const mdl = model || "gemini-3.5-flash-lite";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
     const body = {
       contents: [{ role: "user", parts }],
@@ -452,4 +452,5 @@ Description utilisateur : ${textDescription || "(voir photo jointe)"}`;
     estimateMealWithGemini
   };
 })();
+
 

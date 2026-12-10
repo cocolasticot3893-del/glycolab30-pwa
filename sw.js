@@ -1,4 +1,4 @@
-const CACHE_NAME = 'glycolab30-v1.0.1';
+const CACHE_NAME = 'glycolab30-v1.0.2';
 const ASSETS = [
   './',
   './index.html',
@@ -55,4 +55,5 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
 
