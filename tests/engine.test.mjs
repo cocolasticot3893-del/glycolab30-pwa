@@ -129,5 +129,7 @@ test("pack : une sortie absente de GlycoLab vient d'Intervals, sans modifier l'Ã
   const md = window.GlycoExport.buildMarkdown(full, "2026-03-02", { brief: true });
   for (const x of ["### Longue, 10:00 Ã  12:00", "(sortie)", "RPE : 4/10", "HRV : 101"]) assert.ok(md.includes(x), x);
   assert.ok(!md.includes("Aucune sortie")); assert.equal(state.rides.length, 0);
+  const noted = window.GlycoExport.withIntervals({ ...state, rides: [{ id: "a", icuId: "i1", startTs: T0 + 600 * MIN, elapsedMin: 120, carbsGH: 90, ftp: null, stream: [] }] }, [{ activity: act, streams: { time, watts: time.map(() => 210) } }]);
+  assert.equal(noted.rides.length, 1); assert.equal(noted.rides[0].carbsGH, 90); assert.equal(noted.rides[0].ftp, 400); assert.equal(noted.rides[0].stream.length, 120);
   assert.equal(window.GlycoExport.withIntervals(full, [{ activity: act }]).rides.length, 1);
 });

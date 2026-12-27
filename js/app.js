@@ -1849,7 +1849,7 @@
         state.settings.icuOk = Date.now();
         saveState();
         if (silent) softRender(); else renderAll();
-        $("icuLogBox").textContent = `✓ Sync OK : ${Object.keys(res.wellnessMap).length} j Wellness, ${res.syncedRides.length} sorties, ${res.plannedEvents.length} séances planifiées J+1/J+2.`;
+        $("icuLogBox").textContent = `✓ Sync OK : ${Object.keys(res.wellnessMap).length} j Wellness, ${res.syncedRides.length} sorties, ${res.plannedEvents.length} séances planifiées J+1/J+2.${res.streamErrors.length ? ` ✕ Flux non lus : ${res.streamErrors.join(" ; ")}.` : ""}`;
         if (!silent) toast("Intervals.icu synchronisé (Wellness + Sorties + Streams + J+1/J+2) !", "moss");
       } catch (err) {
         $("icuLogBox").textContent = `✕ Erreur Sync : ${err.message}`;

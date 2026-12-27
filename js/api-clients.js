@@ -243,7 +243,7 @@ window.GlycoAPIs = (function () {
     const [cgmFrom, cgmTo] = opts.cgmRange || [0, 0];
     const have = opts.haveStreams || new Set();
 
-    const syncedRides = [];
+    const syncedRides = [], streamErrors = [];
     for (let i = 0; i < rideActs.length; i++) {
       const a = rideActs[i];
       const startLocal = a.start_date_local || "";
@@ -265,11 +265,12 @@ window.GlycoAPIs = (function () {
       const covered = cgmTo > cgmFrom && startTs < cgmTo && startTs + elapsedMin * 60000 > cgmFrom;
       if (a.id && !manual && !have.has(a.id) && (covered || i >= rideActs.length - 4)) {
         try {
-          const stRes = await fetch(
-            `${ICU_BASE}/activity/${encodeURIComponent(a.id)}/streams.json?types=time,watts,heartrate,core_temperature,dfa_a1,tyme_minute_volume,tyme_breathing_rate,tidal_volume_min,respiration`,
-            { headers }
-          );
-          if (stRes.ok) {
+          // Un seul type inconnu du compte et Intervals.icu refuse tout (HTTP 422) : redemander alors sans filtre
+          const stUrl = `${ICU_BASE}/activity/${encodeURIComponent(a.id)}/streams.json`;
+          let stRes = await fetch(`${stUrl}?types=time,watts,heartrate,core_temperature,dfa_a1,tidal_volume_min,respiration`, { headers });
+          if (stRes.status === 422) stRes = await fetch(stUrl, { headers });
+          if (!stRes.ok) streamErrors.push(`${dk} : HTTP ${stRes.status}`);
+          else {
             const stData = await stRes.json();
             const byType = {};
             if (Array.isArray(stData)) {
@@ -303,7 +304,7 @@ window.GlycoAPIs = (function () {
               stream.push({ min: Math.round(sec / 60), ts: startTs + sec * 1000, watts: avg("watts", 0), ve: avg("ve", 0), rf: avg("rf", 0), coreTemp: avg("coreTemp", 2), dfa: avg("dfa", 2), hr: avg("hr", 0) });
             }
           }
-        } catch (_) {}
+        } catch (e) { streamErrors.push(`${dk} : ${e.message}`); }
       }
 
       syncedRides.push({
@@ -342,7 +343,7 @@ window.GlycoAPIs = (function () {
         };
       });
 
-    return { wellnessMap, syncedRides, plannedEvents };
+    return { wellnessMap, syncedRides, plannedEvents, streamErrors };
   }
 
   /* ---------------- 1 bis. JUGGLUCO, SERVEUR LOCAL DU TÉLÉPHONE ----------------

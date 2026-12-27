@@ -86,8 +86,9 @@ window.GlycoExport = (() => {
   /* Complète une copie de l'état avec ce qu'Intervals.icu vient de renvoyer, sans toucher à l'original.
      Sans cela, une sortie pas encore synchronisée serait annoncée comme absente et ses pics comme « hors sortie ». */
   function withIntervals(state, sessions = [], wellness = []) {
-    const known = new Set(state.rides.map((r) => String(r.icuId)));
-    const rides = sessions.filter(({ activity: a }) => a && /ride|cycling|velo|gravel|mtb/i.test(a.type || "") && !known.has(String(a.id))).map(({ activity: a, streams = {} }) => {
+    const byId = new Map(state.rides.map((r) => [String(r.icuId), r]));
+    const usable = (r) => r && (r.stream || []).length > 5;
+    const fresh = sessions.filter(({ activity: a }) => a && /ride|cycling|velo|gravel|mtb/i.test(a.type || "") && !usable(byId.get(String(a.id)))).map(({ activity: a, streams = {} }) => {
       const startTs = new Date(String(a.start_date_local || "").slice(0, 19)).getTime();
       const time = streams.time || [], bins = new Map();
       const src = { watts: streams.watts, hr: streams.heartrate, ve: streams.tyme_minute_volume || streams.tidal_volume_min, rf: streams.tyme_breath_rate || streams.tyme_breathing_rate || streams.respiration, coreTemp: streams.core_temperature, dfa: streams.dfa_a1 };
@@ -108,13 +109,21 @@ window.GlycoExport = (() => {
         maxCoreTemp: cores.length ? +cores.reduce((x, y) => Math.max(x, y)).toFixed(2) : null, stream
       };
     });
+    // Sortie connue mais sans flux : garder ce que vous avez saisi, ajouter les mesures
+    const add = new Map(fresh.map((r) => [String(r.icuId), r]));
+    const filled = state.rides.map((r) => {
+      const n = add.get(String(r.icuId));
+      if (!n) return r;
+      add.delete(String(r.icuId));
+      return { ...n, ...Object.fromEntries(Object.entries(r).filter(([, v]) => v != null)), stream: n.stream, manual: n.manual };
+    });
     const well = { ...(state.wellness || {}) };
     for (const w of wellness) {
       const k = w && (w.id || w.date);
       if (k) well[k] = { ...(well[k] || {}), hrv: w.hrv ?? null, rhr: w.restingHR ?? null, handgripG: w.HandgripGauche ?? null, handgripD: w.HandgripDroit ?? null, spo2Min: w.spO2 ?? null, sleepScore: w.sleepScore ?? null };
     }
     // rev distinct : l'analyse est mémorisée par version d'état
-    return { ...state, rides: [...state.rides, ...rides], wellness: well, rev: `${state.rev || 0}+intervals${rides.length}-${wellness.length}` };
+    return { ...state, rides: [...filled, ...add.values()], wellness: well, rev: `${state.rev || 0}+intervals${fresh.length}-${wellness.length}` };
   }
 
   /* brief : sans titre, mode d'emploi ni série, quand un autre document fournit déjà ces parties */

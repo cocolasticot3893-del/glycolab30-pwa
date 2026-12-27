@@ -522,7 +522,7 @@ window.GlycoRide = (function () {
   }
 
   /* ---------- 9. Questions : ce que la courbe ne peut pas dire seule ---------- */
-  const EVENT_CHOICES = ["Repas", "Fruit", "Café + sirop", "Collation récup", "Boisson ou gel", "Chaleur ou stress", "inconnu"];
+  const EVENT_CHOICES = ["Petit-déjeuner", "Repas", "Fruit", "Café + sirop", "Collation récup", "Boisson ou gel", "Chaleur ou stress", "inconnu"];
   function buildQuestions(rows, excursions, nights, state, limit = 4) {
     const seen = state.answered || {};
     const fmt = (ts) => new Date(ts).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
