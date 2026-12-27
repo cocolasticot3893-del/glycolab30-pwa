@@ -23,7 +23,7 @@ window.GlycoCharts = (function () {
     const cw = W - pad.l - pad.r;
     const ch = H - pad.t - pad.b;
 
-    const minY = 50, maxY = 200;
+    const minY = Math.min(50, dayAnalysis.min - 5), maxY = Math.max(180, dayAnalysis.max + 10);
     const dayStart = new Date(dayAnalysis.date + "T00:00:00").getTime();
     const xOfTs = (ts) => pad.l + Math.max(0, Math.min(1, (ts - dayStart) / 86400000)) * cw;
     const xOfHour = (h) => pad.l + (h / 24) * cw;
@@ -41,10 +41,10 @@ window.GlycoCharts = (function () {
     // Ride bands
     const rideBands = rides.map((r) => {
       const s = new Date(`${r.date}T${r.startTime || "09:00"}:00`).getTime();
-      const e = s + (r.durationMin || 60) * 60000;
+      const e = s + (r.elapsedMin || r.durationMin || 60) * 60000;
       const x1 = xOfTs(s), x2 = xOfTs(e);
       return `<rect x="${x1.toFixed(1)}" y="${pad.t}" width="${Math.max(4, x2 - x1).toFixed(1)}" height="${ch}" fill="var(--cobalt-soft)"/>
-              <text x="${(x1 + 4).toFixed(1)}" y="${pad.t + 12}" fill="var(--cobalt)" font-family="var(--font-mono)" font-size="9.5" font-weight="700">VÉLO ${r.carbsGH || 0}g/h</text>`;
+              <text x="${(x1 + 4).toFixed(1)}" y="${pad.t + 12}" fill="var(--cobalt)" font-family="var(--font-mono)" font-size="9.5" font-weight="700">${r.carbsGH != null ? "VÉLO " + r.carbsGH + " g/h" : "VÉLO"}</text>`;
     }).join("");
 
     // Meal vertical pins
@@ -59,11 +59,11 @@ window.GlycoCharts = (function () {
 
     // Compression low dots
     const compDots = pts.filter((p) => p.compression).map((p) =>
-      `<circle cx="${xOfTs(p.ts).toFixed(1)}" cy="${yOfG(p.g).toFixed(1)}" r="4.5" fill="none" stroke="var(--amber)" stroke-width="2"/>`
+      `<circle cx="${xOfTs(p.ts).toFixed(1)}" cy="${yOfG(p.g).toFixed(1)}" r="1.8" fill="var(--amber)"/>`
     ).join("");
 
     // Y gridlines
-    const yTicks = [60, 80, 100, 130, 160, 190];
+    const yTicks = [40, 60, 80, 100, 130, 160, 190, 220].filter((v) => v > minY && v < maxY);
     const yGrid = yTicks.map((v) => {
       const y = yOfG(v);
       return `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${W - pad.r}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="0.8"/>
@@ -113,7 +113,7 @@ window.GlycoCharts = (function () {
     const hDot = svg.querySelector(".hover-dot");
     const tip = container.querySelector(".chart-tooltip");
 
-    zone.addEventListener("mousemove", (e) => {
+    zone.addEventListener("pointermove", (e) => {
       const rect = svg.getBoundingClientRect();
       const svgX = ((e.clientX - rect.left) / rect.width) * W;
       const frac = Math.max(0, Math.min(1, (svgX - pad.l) / cw));
@@ -131,13 +131,13 @@ window.GlycoCharts = (function () {
       const dt = new Date(closest.ts);
       const hhmm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
       tip.style.display = "block";
-      tip.innerHTML = `<strong>${hhmm}</strong> • CGM: <strong>${closest.g} mg/dL</strong>${opts.showLag ? ` • Sang est.(+12m): ${closest.gProj} mg/dL` : ""}`;
+      tip.innerHTML = `<strong>${hhmm}</strong> • CGM: <strong>${closest.g} mg/dL</strong>${opts.showLag ? ` • extrapolé : ${closest.gProj} mg/dL` : ""}`;
       const leftPx = Math.min(rect.width - 210, Math.max(8, e.clientX - rect.left + 12));
       tip.style.left = leftPx + "px";
       tip.style.top = "10px";
     });
 
-    zone.addEventListener("mouseleave", () => {
+    zone.addEventListener("pointerleave", () => {
       hLine.setAttribute("opacity", "0");
       hDot.setAttribute("opacity", "0");
       tip.style.display = "none";
@@ -159,12 +159,12 @@ window.GlycoCharts = (function () {
     const cw = W - pad.l - pad.r;
     const ch = H - pad.t - pad.b;
 
-    const dur = Math.max(30, ride.durationMin || 120);
-    const startTs = new Date(`${ride.date}T${ride.startTime || "09:00"}:00`).getTime();
+    const dur = Math.max(30, ride.elapsedMin || ride.durationMin || 120);
+    const startTs = ride.startTs || new Date(`${ride.date}T${ride.startTime || "09:00"}:00`).getTime();
     const endTs = startTs + dur * 60000;
 
     const xOfMin = (m) => pad.l + Math.max(0, Math.min(1, m / dur)) * cw;
-    const yCGM = (g) => pad.t + ch - ((Math.max(55, Math.min(195, g)) - 55) / 140) * ch;
+    const yCGM = (g) => pad.t + ch - ((Math.max(45, Math.min(230, g)) - 45) / 185) * ch;
     const yWatts = (w) => pad.t + ch - (Math.max(0, Math.min(480, w)) / 480) * ch;
     const yVE = (ve) => pad.t + ch - (Math.max(20, Math.min(200, ve)) / 200) * ch;
     const yCore = (c) => pad.t + ch - ((Math.max(36.8, Math.min(39.4, c)) - 36.8) / 2.6) * ch;
@@ -180,7 +180,7 @@ window.GlycoCharts = (function () {
               : [90, 120];
 
     const cgmPath = rideCGM.map((p, i) => `${i === 0 ? "M" : "L"}${xOfMin((p.ts - startTs) / 60000).toFixed(1)},${yCGM(p.g).toFixed(1)}`).join(" ");
-    const lagPath = rideCGM.map((p, i) => `${i === 0 ? "M" : "L"}${xOfMin((p.ts - startTs) / 60000).toFixed(1)},${yCGM(p.gProj ?? p.g).toFixed(1)}`).join(" ");
+    const lagPath = !toggles.lag ? "" : rideCGM.map((p, i) => `${i === 0 ? "M" : "L"}${xOfMin((p.ts - startTs) / 60000).toFixed(1)},${yCGM(p.gProj ?? p.g).toFixed(1)}`).join(" ");
 
     const wPts = st.filter((s) => s.watts != null);
     const wattsArea = (toggles.watts !== false && wPts.length > 1)
@@ -213,7 +213,7 @@ window.GlycoCharts = (function () {
     }).join("");
 
     // Y grid (CGM left)
-    const yTicks = [60, 80, 100, 120, 150, 180];
+    const yTicks = [60, 80, 100, 120, 150, 180, 210];
     const yGrid = yTicks.map((v) => {
       const y = yCGM(v);
       return `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${W - pad.r}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="0.7"/>
@@ -264,7 +264,7 @@ window.GlycoCharts = (function () {
     const hLine = svg.querySelector(".hover-line");
     const tip = container.querySelector(".chart-tooltip");
 
-    zoneEl.addEventListener("mousemove", (e) => {
+    zoneEl.addEventListener("pointermove", (e) => {
       const rect = svg.getBoundingClientRect();
       const svgX = ((e.clientX - rect.left) / rect.width) * W;
       const min = Math.round(Math.max(0, Math.min(1, (svgX - pad.l) / cw)) * dur);
@@ -278,7 +278,7 @@ window.GlycoCharts = (function () {
       const nearestSt = st.reduce((best, s) => !best || Math.abs(s.min - min) < Math.abs(best.min - min) ? s : best, null);
 
       const parts = [`<strong>${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}</strong>`];
-      if (nearestCGM) parts.push(`CGM ${nearestCGM.g} (Sang~${nearestCGM.gProj})`);
+      if (nearestCGM) parts.push(`CGM ${nearestCGM.g}`);
       if (nearestSt?.watts != null) parts.push(`${nearestSt.watts}W`);
       if (nearestSt?.ve != null) parts.push(`VE ${nearestSt.ve}L/m`);
       if (nearestSt?.coreTemp != null) parts.push(`CORE ${nearestSt.coreTemp}°C`);
@@ -290,7 +290,7 @@ window.GlycoCharts = (function () {
       tip.style.top = "10px";
     });
 
-    zoneEl.addEventListener("mouseleave", () => {
+    zoneEl.addEventListener("pointerleave", () => {
       hLine.setAttribute("opacity", "0");
       tip.style.display = "none";
     });

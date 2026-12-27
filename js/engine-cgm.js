@@ -1,7 +1,7 @@
 /* ==========================================================================
    GLYCOLAB 30 — BIOPHYSICAL CGM ENGINE (FREESTYLE LIBRE 2)
-   Parsers (LibreView 15m / Juggluco 1m / xDrip+ 1m), Warmup Mask (J1/J15),
-   Compression Low Filter, Lag Time (+12m) Projection, Night vs Dawn Split,
+   Parsers (LibreView 15m / Juggluco 1m / xDrip+ 1m), sensor-age warmup mask,
+   compression / artefact episode detection, Night vs Dawn split,
    Post-Prandial Scoring, and Realistic 14-Day Demo Dataset Generator.
    ========================================================================== */
 
@@ -94,6 +94,9 @@ window.GlycoCGM = (function () {
       let gHistIdx = headers.findIndex((h) => h.includes("historique") || h.includes("historic glucose") || h.includes("mg/dl") || h.includes("mmol") || h.includes("glucose") || h.includes("value") || h.includes("sgv"));
       let gScanIdx = headers.findIndex((h) => h.includes("scan"));
 
+      const sidIdx = headers.findIndex((h) => h === "sensorid");
+      const ageIdx = headers.findIndex((h) => h === "min");
+
       if (tsIdx === -1) tsIdx = 0;
       if (gHistIdx === -1) gHistIdx = Math.min(headers.length - 1, 2);
 
@@ -111,7 +114,10 @@ window.GlycoCGM = (function () {
         let g = normalizeUnit(cols[gHistIdx]);
         if (!g && gScanIdx >= 0 && cols[gScanIdx]) g = normalizeUnit(cols[gScanIdx]);
         if (g && g >= 35 && g <= 400) {
-          points.push({ ts, g, source: isLibreView ? "libreview" : "ble-1m" });
+          const pt = { ts, g, source: isLibreView ? "libreview" : "ble-1m" };
+          if (sidIdx >= 0 && cols[sidIdx]) pt.sid = cols[sidIdx];
+          if (ageIdx >= 0 && /^\d+$/.test(cols[ageIdx] || "")) pt.age = Number(cols[ageIdx]);
+          points.push(pt);
         }
       }
     }
@@ -140,32 +146,151 @@ window.GlycoCGM = (function () {
     return { points: dedup, format, resolutionMin, count: dedup.length };
   }
 
-  /* Detect nocturnal compression lows (abrupt drop < 68 mg/dL & rapid rebound between 22h and 07h) */
-  function flagCompressionLows(points) {
-    const flagged = points.map((p) => ({ ...p, compression: false }));
-    for (let i = 1; i < flagged.length - 1; i++) {
-      const hr = new Date(flagged[i].ts).getHours();
-      const isNight = hr >= 22 || hr < 7;
-      if (!isNight) continue;
-      if (flagged[i].g < 69) {
-        // Look up to 25 min before and 25 min after
-        let prevMax = flagged[i].g;
-        let nextMax = flagged[i].g;
-        for (let j = i - 1; j >= 0 && flagged[i].ts - flagged[j].ts <= 25 * 60000; j--) {
-          if (flagged[j].g > prevMax) prevMax = flagged[j].g;
-        }
-        for (let j = i + 1; j < flagged.length && flagged[j].ts - flagged[i].ts <= 25 * 60000; j++) {
-          if (flagged[j].g > nextMax) nextMax = flagged[j].g;
-        }
-        if (prevMax - flagged[i].g >= 14 && nextMax - flagged[i].g >= 14) {
-          flagged[i].compression = true;
-        }
-      }
+  /* ---------- Accès rapide : recherche dichotomique + fusion ---------- */
+  function lowerBound(points, ts) {
+    let lo = 0, hi = points.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (points[mid].ts < ts) lo = mid + 1; else hi = mid;
     }
-    return flagged;
+    return lo;
   }
 
-  /* Project blood glucose compensating for +12 min interstitial lag time during exercise */
+  function slice(points, from, to) {
+    return points.slice(lowerBound(points, from), lowerBound(points, to));
+  }
+
+  /* Fusionne deux séries triées ; à moins de 30 s d'écart, la mesure la plus récente importée gagne. */
+  function mergePoints(base, incoming) {
+    const all = [...incoming.map((p) => ({ p, k: 0 })), ...base.map((p) => ({ p, k: 1 }))]
+      .sort((a, b) => a.p.ts - b.p.ts || a.k - b.k);
+    const out = [];
+    for (const { p } of all) {
+      if (!out.length || p.ts - out[out.length - 1].ts >= 30000) out.push(p);
+    }
+    return out;
+  }
+
+  /* ---------- Capteurs : début de pose déduit de la colonne « Min » de Juggluco ---------- */
+  const sensorCache = new WeakMap();
+  function getSensors(points) {
+    if (sensorCache.has(points)) return sensorCache.get(points);
+    const map = new Map();
+    for (const p of points) {
+      if (!p.sid) continue;
+      let s = map.get(p.sid);
+      if (!s) { s = { sid: p.sid, first: p.ts, last: p.ts, start: p.ts, count: 0 }; map.set(p.sid, s); }
+      s.last = p.ts;
+      s.count++;
+      if (p.age != null) s.start = p.ts - p.age * 60000;
+    }
+    const list = [...map.values()].sort((a, b) => a.start - b.start)
+      .map((s, i) => ({ ...s, index: i + 1, warmupEnd: s.start + 86400000, nominalEnd: s.start + 15 * 86400000 }));
+    sensorCache.set(points, list);
+    return list;
+  }
+
+  function sensorAt(points, ts) {
+    const list = getSensors(points);
+    let cur = null;
+    for (const s of list) if (ts >= s.start) cur = s;
+    return cur;
+  }
+
+  function medianInterval(points) {
+    const d = [];
+    for (let i = 1; i < Math.min(points.length, 120); i++) d.push((points[i].ts - points[i - 1].ts) / 60000);
+    d.sort((a, b) => a - b);
+    return d.length ? d[d.length >> 1] : 15;
+  }
+
+  /* Médiane glissante ±halfMin (robuste aux points isolés) */
+  function smooth(points, halfMin = 2.5) {
+    const h = halfMin * 60000;
+    const out = new Array(points.length);
+    let a = 0, b = 0;
+    for (let i = 0; i < points.length; i++) {
+      while (points[a].ts < points[i].ts - h) a++;
+      while (b < points.length && points[b].ts <= points[i].ts + h) b++;
+      const w = [];
+      for (let k = a; k < b; k++) w.push(points[k].g);
+      w.sort((x, y) => x - y);
+      const m = w.length >> 1;
+      out[i] = { ts: points[i].ts, g: w.length % 2 ? w[m] : (w[m - 1] + w[m]) / 2 };
+    }
+    return out;
+  }
+
+  /* ---------- Épisodes d'artefact ----------
+     Un creux est retenu s'il est abrupt des DEUX côtés (chute >= 15, remontée >= 15 en 30 min).
+     - nuit (22h-7h), nadir < 80 et remontée >= 3,5 mg/dL/min : compression du capteur probable
+     - à toute heure, variation >= 9 mg/dL/min des deux côtés, ou chute >= 8 bordée d'une perte de signal : suspect
+     C'est une présomption fondée sur la cinétique, pas une preuve : seule une glycémie capillaire tranche. */
+  const artefactCache = new WeakMap();
+  function detectArtefacts(points) {
+    if (!points || points.length < 5) return [];
+    if (artefactCache.has(points)) return artefactCache.get(points);
+    const res = [];
+    const dtMed = medianInterval(points);
+    const W = 30 * 60000;
+    const s = dtMed <= 3 ? smooth(points, 1.5) : points;
+    const slopeSpan = Math.max(5, dtMed) * 60000;
+    let i = 1;
+    while (i < s.length - 1) {
+      const isMin = s[i].g <= s[i - 1].g && s[i].g < s[i + 1].g;
+      if (!isMin) { i++; continue; }
+      let preI = i, postI = i;
+      for (let j = i - 1; j >= 0 && s[i].ts - s[j].ts <= W; j--) {
+        if (s[j].g < s[i].g) break;
+        if (s[j].g > s[preI].g) preI = j;
+      }
+      for (let j = i + 1; j < s.length && s[j].ts - s[i].ts <= W; j++) {
+        if (s[j].g < s[i].g) break;
+        if (s[j].g > s[postI].g) postI = j;
+      }
+      const drop = s[preI].g - s[i].g, rise = s[postI].g - s[i].g;
+      if (drop < 15 || rise < 15) { i++; continue; }
+      const maxSlope = (from, to, sign) => {
+        let best = 0;
+        for (let a = from; a < to; a++) {
+          let b = a + 1;
+          while (b < to && s[b + 1].ts - s[a].ts <= slopeSpan * 1.1) b++;
+          const dt = (s[b].ts - s[a].ts) / 60000;
+          if (dt >= 2 && dt <= Math.max(8, dtMed * 1.5)) best = Math.max(best, sign * (s[b].g - s[a].g) / dt);
+        }
+        return best;
+      };
+      const down = maxSlope(preI, i, -1), up = maxSlope(i, postI, 1);
+      const hr = new Date(s[i].ts).getHours();
+      const night = hr >= 22 || hr < 7;
+      const coarse = dtMed > 3;
+      let kind = null;
+      let gapNear = false;
+      for (let k = Math.max(1, i - 15); k <= Math.min(s.length - 1, i + 15); k++) {
+        if (Math.abs(s[k].ts - s[i].ts) <= 20 * 60000 && s[k].ts - s[k - 1].ts > Math.max(8, dtMed * 2) * 60000) gapNear = true;
+      }
+      if ((down >= 9 && up >= 9) || (gapNear && down >= 8)) kind = "suspect";
+      else if (night && s[i].g < 80 && (up >= 3.5 || (coarse && s[i].g < 69 && up >= 0.9))) kind = "compression";
+      if (kind) {
+        // bornes : moitié de la chute / moitié de la remontée
+        let a = i, b = i;
+        while (a > preI && s[a].g < s[i].g + drop / 2) a--;
+        while (b < postI && s[b].g < s[i].g + rise / 2) b++;
+        res.push({ from: s[a].ts, to: s[b].ts, nadirTs: s[i].ts, nadir: Math.round(s[i].g), drop: Math.round(drop), rise: Math.round(rise), down: +down.toFixed(1), up: +up.toFixed(1), kind });
+        i = Math.max(i + 1, b);
+      } else i++;
+    }
+    artefactCache.set(points, res);
+    return res;
+  }
+
+  function flagCompressionLows(points, artefacts = null) {
+    const eps = artefacts || detectArtefacts(points);
+    return points.map((p) => ({ ...p, compression: eps.some((e) => p.ts >= e.from && p.ts <= e.to) }));
+  }
+
+  /* Extrapolation linéaire de la pente. Désactivée par défaut : sur 14 000 points réels à 1 min,
+     elle prédit la valeur à +12 min moins bien que la dernière mesure (RMSE 25 contre 17 mg/dL). */
   function computeLagProjected(points, lagMinutes = 12) {
     if (!points || points.length < 2) return [];
     const out = [];
@@ -188,14 +313,27 @@ window.GlycoCGM = (function () {
   }
 
   /* Compute comprehensive daily CGM metrics for a specific YYYY-MM-DD */
+  const dayCache = new WeakMap();
   function analyzeDay(allPoints, dateKey, filterCompression = true) {
+    let cache = dayCache.get(allPoints);
+    if (!cache) { cache = new Map(); dayCache.set(allPoints, cache); }
+    const ck = dateKey + (filterCompression ? "|1" : "|0");
+    if (!cache.has(ck)) cache.set(ck, analyzeDayUncached(allPoints, dateKey, filterCompression));
+    return cache.get(ck);
+  }
+
+  function analyzeDayUncached(allPoints, dateKey, filterCompression) {
     const dayStart = new Date(dateKey + "T00:00:00").getTime();
-    const dayEnd = dayStart + 24 * 3600000;
-    const rawDay = allPoints.filter((p) => p.ts >= dayStart && p.ts < dayEnd);
+    const next = new Date(dateKey + "T00:00:00");
+    next.setDate(next.getDate() + 1); // correct aussi les jours de 23 h / 25 h
+    const dayEnd = next.getTime();
+    const rawDay = slice(allPoints, dayStart, dayEnd);
     if (!rawDay.length) return null;
 
-    const flagged = flagCompressionLows(rawDay);
-    const compressionCount = flagged.filter((p) => p.compression).length;
+    const artefacts = detectArtefacts(allPoints).filter((e) => e.to >= dayStart && e.from < dayEnd);
+    const flagged = flagCompressionLows(rawDay, artefacts);
+    const compressionCount = artefacts.length;
+    const sensor = sensorAt(allPoints, dayEnd - 1);
     const clean = filterCompression ? flagged.filter((p) => !p.compression) : flagged;
     if (!clean.length) return null;
 
@@ -253,6 +391,9 @@ window.GlycoCGM = (function () {
       compressionCount,
       timeBelow70Pct: +timeBelow70Pct.toFixed(1),
       timeInStablePct: +timeInStablePct.toFixed(1),
+      artefacts,
+      sensorWarmup: !!sensor && dayStart < sensor.warmupEnd,
+      coveragePct: Math.min(100, Math.round((rawDay.length * medianInterval(rawDay)) / ((Math.min(dayEnd, allPoints[allPoints.length - 1].ts) - dayStart) / 60000) * 100)),
       points: computeLagProjected(flagged, 12)
     };
   }
@@ -262,8 +403,8 @@ window.GlycoCGM = (function () {
     const mealTs = new Date(`${meal.date}T${meal.time}:00`).getTime();
     if (Number.isNaN(mealTs)) return null;
 
-    const prePts = allPoints.filter((p) => p.ts >= mealTs - 20 * 60000 && p.ts <= mealTs + 5 * 60000);
-    const postPts = allPoints.filter((p) => p.ts >= mealTs && p.ts <= mealTs + 135 * 60000);
+    const prePts = slice(allPoints, mealTs - 20 * 60000, mealTs + 5 * 60000 + 1);
+    const postPts = slice(allPoints, mealTs, mealTs + 135 * 60000 + 1);
     if (postPts.length < 3) return null;
 
     const gBasal = prePts.length
@@ -700,6 +841,13 @@ window.GlycoCGM = (function () {
   return {
     toDateKey,
     parseCGMFile,
+    lowerBound,
+    slice,
+    mergePoints,
+    getSensors,
+    sensorAt,
+    smooth,
+    detectArtefacts,
     flagCompressionLows,
     computeLagProjected,
     analyzeDay,

@@ -24,15 +24,17 @@
 
       <nav class="rail-nav">
         <button class="rail-btn active" data-tab="cockpit"><span>01 // Cockpit</span><span>◎</span></button>
-        <button class="rail-btn" data-tab="nutrition"><span>02 // Nutrition &amp; GI</span><span>◫</span></button>
-        <button class="rail-btn" data-tab="velo"><span>03 // Vélo &amp; Flux</span><span>⚡</span></button>
-        <button class="rail-btn" data-tab="tests"><span>04 // Plan &amp; Tests 30j</span><span>◈</span></button>
-        <button class="rail-btn" data-tab="labo"><span>05 // Labo GI &amp; Sync</span><span>⚙</span></button>
+        <button class="rail-btn" data-tab="velo"><span>02 // Vélo &amp; Ravito</span><span>⚡</span></button>
+        <button class="rail-btn" data-tab="curves"><span>03 // Courbes</span><span>∿</span></button>
+        <button class="rail-btn" data-tab="tests"><span>04 // Tests terrain</span><span>◈</span></button>
+        <button class="rail-btn" data-tab="nutrition"><span>05 // Repas &amp; GI</span><span>◫</span></button>
+        <button class="rail-btn" data-tab="labo"><span>06 // Labo &amp; Sync</span><span>⚙</span></button>
       </nav>
 
       <div class="rail-footer">
         <div id="railSensorStatus">CAPTEUR 1 • J—/30</div>
         <div class="mt-8 flex-wrap">
+          <button class="btn btn-sm" id="railJuggBtn" style="width:100%">↻ Lire Juggluco</button>
           <button class="btn btn-sm" id="railImportBtn" style="width:100%">↑ Importer CGM</button>
           <button class="btn btn-sm btn-primary" id="railSyncIcuBtn" style="width:100%">↻ Sync Intervals.icu</button>
         </div>
@@ -96,7 +98,11 @@
               <p class="verdict-detail" id="verdictDetail">Dès vos premières données, GlycoLab calcule votre GNB (02h–05h), votre réservoir 48h et vos quantités exactes de glucides.</p>
               <ul id="verdictDirectives" class="mt-8 text-sm" style="margin:8px 0 0 18px;padding:0"></ul>
             </div>
-            <div class="card-recessed" style="padding:13px">
+            <div class="card-recessed" style="padding:13px" id="guidesBox">
+              <div class="card-label" style="margin-bottom:8px">HORS VÉLO, SANS PESÉE</div>
+              <div id="guidesList"></div>
+            </div>
+            <div class="card-recessed hidden" style="padding:13px" id="tankBox">
               <div class="card-head" style="margin-bottom:6px">
                 <span class="card-label">RÉSERVOIR GLYCOGÈNE 48H <button class="help-btn" data-help="tank48">?</button></span>
                 <span class="mono fw-700" id="tankPctLabel">— %</span>
@@ -155,10 +161,10 @@
 
             <div class="card">
               <div class="card-head">
-                <span class="card-label">EA 7J &amp; LEUCINE <button class="help-btn" data-help="ea_leucine">?</button></span>
+                <span class="card-label" id="kpiEaLabel">EA 7J &amp; LEUCINE <button class="help-btn" data-help="ea_leucine">?</button></span>
                 <span class="badge badge-neutral" id="kpiEaBadge">—</span>
               </div>
-              <div class="kpi-value"><span id="kpiEaVal">—</span><span class="kpi-unit">kcal/kg</span></div>
+              <div class="kpi-value"><span id="kpiEaVal">—</span><span class="kpi-unit" id="kpiEaUnit">kcal/kg</span></div>
               <div class="kpi-meta" id="kpiProtMeta">Protéines jour : — / — g</div>
             </div>
           </div>
@@ -178,14 +184,14 @@
               <div class="card-head">
                 <span class="card-label">COURBE GLYCÉMIQUE 24H <button class="help-btn" data-help="lag">?</button></span>
                 <div class="flex-wrap">
-                  <label class="text-xs mono" style="cursor:pointer"><input type="checkbox" id="toggleLagChart" checked /> Projection Sang (+12m)</label>
-                  <label class="text-xs mono" style="cursor:pointer"><input type="checkbox" id="toggleCompFilter" checked /> Filtrer Compressions</label>
+                  <label class="text-xs mono" style="cursor:pointer"><input type="checkbox" id="toggleLagChart" /> Extrapolation +12 min</label>
+                  <label class="text-xs mono" style="cursor:pointer"><input type="checkbox" id="toggleCompFilter" checked /> Écarter les creux de compression</label>
                 </div>
               </div>
               <div id="dailyCgmChart"></div>
               <div class="chart-legend">
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--ink)"></span>CGM Interstitiel</span>
-                <span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Sang projeté (+12 min)</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Extrapolation +12 min (peu fiable)</span>
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--moss)"></span>Corridor stable 75–130</span>
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt)"></span>Fenêtre Vélo</span>
               </div>
@@ -211,7 +217,7 @@
         <section class="tab-panel" id="tab-nutrition">
           <div class="section-header">
             <div>
-              <span class="section-index">02 // NUTRITION HORS VÉLO &amp; DIGESTION</span>
+              <span class="section-index">05 // REPAS HORS VÉLO &amp; DIGESTION</span>
               <h2 class="section-title">Journal, Volumes &amp; Phénotypage</h2>
               <p class="section-sub">Mode Express 10s au quotidien • Mode Quantitatif pour vos repas tests • Zéro viande optimisé leucine</p>
             </div>
@@ -395,10 +401,35 @@
         <section class="tab-panel" id="tab-velo">
           <div class="section-header">
             <div>
-              <span class="section-index">03 // VÉLO, QUANTITÉS &amp; DIAGNOSTIC FLUX</span>
+              <span class="section-index">02 // VÉLO, QUANTITÉS &amp; DIAGNOSTIC FLUX</span>
               <h2 class="section-title">Calculateur Anti-Fringale &amp; Multi-Capteurs</h2>
               <p class="section-sub">Calibration exacte g/h + Osmolalité % + Sudation + Superposition CGM / Watts / TymeWear / CORE / DFA α1</p>
             </div>
+          </div>
+
+          <div class="card card-accent mb-12" id="fuelCard">
+            <div class="card-head">
+              <span class="card-label">RAVITO EN DIRECT</span>
+              <div class="flex-wrap"><label class="text-xs">Cible <input type="number" id="fuelTarget" min="0" max="150" step="5" class="mini-num" /> g/h</label><button class="btn btn-signal" id="fuelStartBtn">Je pars</button></div>
+            </div>
+            <div id="fuelStatus"></div>
+            <div class="fuel-grid" id="fuelButtons"></div>
+            <div id="fuelLogList"></div>
+            <details class="mt-12"><summary>Ajouter après coup</summary>
+              <div class="late-grid mt-8">
+                <div class="field"><label for="fuelLateDate">Date</label><input type="date" id="fuelLateDate" /></div>
+                <div class="field"><label for="fuelLateTime">Première prise</label><input type="time" id="fuelLateTime" /></div>
+                <div class="field"><label for="fuelLateName">Produit</label><input type="text" id="fuelLateName" placeholder="Bidon" /></div>
+                <div class="field"><label for="fuelLateG">Glucides (g)</label><input type="number" id="fuelLateG" min="1" max="150" /></div>
+                <div class="field"><label for="fuelLateEvery">Toutes les (min)</label><input type="number" id="fuelLateEvery" min="5" max="120" placeholder="une seule fois" /></div>
+                <div class="field"><label for="fuelLateUntil">Jusqu'à</label><input type="time" id="fuelLateUntil" /></div>
+              </div>
+              <button class="btn btn-sm mt-8" id="fuelLateBtn">Ajouter</button>
+            </details>
+            <details class="mt-8"><summary>Régler mes produits</summary>
+              <div class="field mt-8"><label for="productsEdit">Une ligne par bouton : nom = grammes de glucides</label><textarea id="productsEdit" rows="5"></textarea></div>
+              <button class="btn btn-sm mt-8" id="productsSaveBtn">Enregistrer les boutons</button>
+            </details>
           </div>
 
           <div class="grid grid-12">
@@ -520,7 +551,7 @@
               <div id="rideMultiSensorChart"></div>
               <div class="chart-legend">
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--ink)"></span>CGM brut</span>
-                <span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Sang projeté (+12m)</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Extrapolation +12 min (peu fiable)</span>
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt)"></span>Puissance (W)</span>
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--moss)"></span>TymeWear VE</span>
                 <span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>CORE (°C)</span>
@@ -544,14 +575,62 @@
         </section>
 
         <!-- ================================================================
+             TAB 03 // COURBES × EFFORT
+             ================================================================ -->
+        <section class="tab-panel" id="tab-curves">
+          <div class="section-header">
+            <div>
+              <span class="section-index">03 // COURBES × EFFORT</span>
+              <h2 class="section-title">Ce que disent vos courbes</h2>
+              <p class="section-sub" id="curvesSub"></p>
+            </div>
+            <div class="flex-wrap">
+              <button class="btn btn-sm btn-primary" id="curvesJuggBtn">↻ Lire Juggluco</button>
+              <button class="btn btn-sm" id="curvesIcuBtn">↻ Sync Intervals.icu</button>
+            </div>
+          </div>
+          <div class="card card-accent mb-12" id="questionsCard">
+            <div class="card-head"><span class="card-label">QUESTIONS SUR VOS COURBES</span><span class="badge badge-cobalt" id="questionsCount"></span></div>
+            <div id="questionsList"></div>
+          </div>
+          <div class="card mb-12">
+            <div class="card-head"><span class="card-label">TROIS PREMIÈRES HEURES, TOUTES SORTIES</span></div>
+            <div id="overlayChart"></div>
+          </div>
+          <div class="card mb-12">
+            <div class="card-head"><span class="card-label">SORTIE CHOISIE</span></div>
+            <div id="outingChart"></div>
+            <div style="overflow-x:auto" class="mt-12">
+              <table class="data-table" id="outingsTable">
+                <thead><tr><th>Départ</th><th>Sortie</th><th>Glucides</th><th>Pic de départ</th><th>Creux 0-45 min</th><th>Moyenne ensuite</th><th>Dérive</th><th>Creux après</th><th>Nuit suivante</th><th>Test</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <p class="text-xs text-muted mt-8">Valeurs en mg/dL. Pic de départ : écart avec les 15 min précédant le départ. Dérive : dernière heure moins première heure après 45 min, sorties de 2 h 45 ou plus.</p>
+          </div>
+          <div class="card mb-12">
+            <div class="card-head"><span class="card-label">CONSTATS ET PISTES <button class="help-btn" data-help="indices">?</button></span></div>
+            <div id="findingsList" class="findings"></div>
+          </div>
+          <div class="card mb-12">
+            <div class="card-head"><span class="card-label">NUITS, 0H À 6H</span></div>
+            <div id="nightsChart"></div>
+          </div>
+          <div class="grid grid-2">
+            <div class="card"><div class="card-head"><span class="card-label">VOTRE RÉPONSE PAR TYPE D'APPORT</span></div><div id="tagStats" style="overflow-x:auto"></div></div>
+            <div class="card"><div class="card-head"><span class="card-label">VOTRE STYLE D'ALIMENTATION</span></div><div id="styleQuestions" class="form-grid"></div></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
              TAB 04 // PLAN 30 JOURS, 5 PROTOCOLES & RÈGLES APPRISES
              ================================================================ -->
         <section class="tab-panel" id="tab-tests">
           <div class="section-header">
             <div>
-              <span class="section-index">04 // ARCHITECTURE 30 JOURS (2 CAPTEURS)</span>
-              <h2 class="section-title">Protocoles Guidés &amp; Passeport Évolutif</h2>
-              <p class="section-sub">J1–J4 Baseline • J5–J25 Bloc Vélo (3 sem.) • J26–J30 Surcompensation • Capteur 1 (J1–J14) &amp; Capteur 2 (J15–J30)</p>
+              <span class="section-index">04 // ALIMENTATION À L'EFFORT</span>
+              <h2 class="section-title">Tests terrain A/B</h2>
+              <p class="section-sub">Un seul paramètre change entre A et B. Attribuez le bras à chaque sortie dans l'onglet Courbes : le résultat se calcule seul.</p>
             </div>
             <div class="flex-wrap">
               <button class="btn btn-sm btn-primary" id="exportPassportMdBtn">↓ Export Passeport J30 (.md)</button>
@@ -561,7 +640,7 @@
           <!-- 30-Day Interactive Calendar Strip -->
           <div class="card mb-12">
             <div class="card-head">
-              <span class="card-label">FRISE 30 JOURS (HACHURÉ = RODAGE J1 / J15 • POINT VERT = DONNÉES • ROUGE = ALERTE GI)</span>
+              <span class="card-label">FRISE 30 JOURS (HACHURÉ = PREMIÈRES 24 H D'UN CAPTEUR • VERT = DONNÉES • ROUGE = ALERTE GI)</span>
               <span class="mono text-xs" id="protocolDateRange">—</span>
             </div>
             <div class="timeline-30" id="timeline30Grid"></div>
@@ -574,18 +653,18 @@
                 <div>
                   <div class="card-label">CHRONOMÈTRE DE PROTOCOLE ACTIF</div>
                   <div class="kpi-value" id="protocolTimerDisplay">00:00</div>
-                  <div class="text-xs text-muted" id="protocolTimerLabel">Micro-dosing 15 min / Fenêtre 120 min</div>
+                  <div class="text-xs text-muted" id="protocolTimerLabel">Rappel de prise ou fenêtre d'observation</div>
                 </div>
                 <div class="flex-wrap">
                   <button class="btn btn-sm" data-timer="15">15m (Bidon)</button>
-                  <button class="btn btn-sm" data-timer="30">30m (Échauff.)</button>
-                  <button class="btn btn-sm" data-timer="90">90m (Puits)</button>
-                  <button class="btn btn-sm" data-timer="120">120m (Test 1)</button>
+                  <button class="btn btn-sm" data-timer="30">30m (Prise)</button>
+                  <button class="btn btn-sm" data-timer="45">45m (Départ)</button>
+                  <button class="btn btn-sm" data-timer="120">120m (Après)</button>
                   <button class="btn btn-sm btn-signal" id="stopTimerBtn">■ Stop</button>
                 </div>
               </div>
 
-              <div id="protocolsList"></div>
+              <div id="fieldTests"></div>
             </div>
 
             <!-- Learned Rules Journal & Calibrated Parameters -->
@@ -608,7 +687,7 @@
         </section>
 
         <!-- ================================================================
-             TAB 05 // LABO DIGESTION, IMPORTS CGM & SYNC APIS
+             TAB 06 // LABO DIGESTION, IMPORTS CGM & SYNC APIS
              ================================================================ -->
         <section class="tab-panel" id="tab-labo">
           <div class="section-header">
@@ -647,6 +726,12 @@
               <p class="text-xs text-muted mb-12">
                 Détection automatique : <strong>Juggluco Stream (TSV/CSV 1 min — recommandé Pixel 7)</strong>, <strong>LibreView officiel (CSV 15 min)</strong> ou <strong>xDrip+ (JSON/CSV)</strong>.
               </p>
+              <div class="form-row-2">
+                <div class="field"><label for="cfgJuggUrl">Serveur Juggluco</label><input type="text" id="cfgJuggUrl" placeholder="http://127.0.0.1:17580" /></div>
+                <div class="field"><label for="cfgJuggSecret">Secret (si activé)</label><input type="password" id="cfgJuggSecret" autocomplete="off" /></div>
+              </div>
+              <button class="btn btn-sm btn-primary mt-8 mb-12" id="laboJuggBtn">↻ Lire Juggluco maintenant</button>
+              <p class="text-xs text-muted mb-12">À faire sur le téléphone du capteur : Juggluco, menu gauche, Settings, Exchange data, Web server activé. Chrome demandera l'accès aux applications de l'appareil. Sinon, importez l'export « Flux » :</p>
               <input type="file" id="cgmFileInput" accept=".csv,.tsv,.txt,.json" style="width:100%;margin-bottom:10px" />
               <div id="cgmImportLog" class="text-xs mono text-muted"></div>
               <div class="divider"></div>
@@ -670,7 +755,7 @@
               </div>
               <div class="form-grid">
                 <div class="form-row-2">
-                  <div class="field"><label>Athlete ID (ex: 0 ou i763697)</label><input type="text" id="cfgIcuId" placeholder="0" /></div>
+                  <div class="field"><label>Athlete ID (ex: 0 ou i123456)</label><input type="text" id="cfgIcuId" placeholder="0" /></div>
                   <div class="field"><label>Clé API Intervals.icu</label><input type="password" id="cfgIcuKey" placeholder="Coller clé API" /></div>
                 </div>
                 <div class="flex-wrap">
@@ -705,10 +790,11 @@
                   </div>
                 </div>
                 <div class="form-row-3">
-                  <div class="field"><label>Date J1 Capteur 1</label><input type="date" id="cfgStartDate" /></div>
+                  <div class="field"><label>Premier jour du suivi</label><input type="date" id="cfgStartDate" /></div>
                   <div class="field"><label>Poids (kg)</label><input type="number" id="cfgWeightKg" value="70" step="0.5" /></div>
                   <div class="field"><label>Masse grasse (%)</label><input type="number" id="cfgBodyFat" value="10" step="0.5" /></div>
                 </div>
+                <label class="text-sm"><input type="checkbox" id="cfgWeighed" /> Je pèse mes repas hors vélo (affiche réservoir de glycogène, disponibilité énergétique et protéines)</label>
                 <button class="btn btn-sm btn-primary" id="saveProfileGeminiBtn">Enregistrer Profil &amp; Gemini</button>
               </div>
             </div>
@@ -735,12 +821,13 @@
   </div>
 
   <!-- ========== MOBILE PIXEL 7 BOTTOM NAV & QUICK FAB ========== -->
-  <button class="fab" id="mobileQuickLogFab">+ Repas / GI</button>
+  <button class="fab" id="mobileQuickLogFab">+ Ravito</button>
   <nav class="bottom-nav" aria-label="Navigation mobile">
     <button class="nav-item active" data-tab="cockpit"><span class="nav-icon">◎</span><span>Cockpit</span></button>
-    <button class="nav-item" data-tab="nutrition"><span class="nav-icon">◫</span><span>Repas</span></button>
     <button class="nav-item" data-tab="velo"><span class="nav-icon">⚡</span><span>Vélo</span></button>
+    <button class="nav-item" data-tab="curves"><span class="nav-icon">∿</span><span>Courbes</span></button>
     <button class="nav-item" data-tab="tests"><span class="nav-icon">◈</span><span>Tests</span></button>
+    <button class="nav-item" data-tab="nutrition"><span class="nav-icon">◫</span><span>Repas</span></button>
     <button class="nav-item" data-tab="labo"><span class="nav-icon">⚙</span><span>Labo</span></button>
   </nav>
 
@@ -769,13 +856,13 @@
     </div>
     <div class="drawer-body" style="display:flex;flex-direction:column">
       <div class="pill-group mb-12" id="aiQuickPrompts">
-        <button class="pill-btn" data-prompt="Analyse ma journée et ma nuit CGM, mon réservoir 48h et dis-moi exactement quoi manger sur mes prochains repas.">Analyse du jour</button>
+        <button class="pill-btn" data-prompt="Analyse ma journée et ma nuit CGM, et dis-moi quoi privilégier sur mes prochains repas, sans pesée.">Analyse du jour</button>
         <button class="pill-btn" data-prompt="Analyse l'impact de ma digestion (GI et FODMAPs) sur ma HRV et mon Handgrip sur mes données actuelles, et propose 3 ajustements concrets sans viande.">Audit Digestion → Forme</button>
         <button class="pill-btn" data-prompt="Planifie ma nutrition pré-sortie (veille + matin) et mes bidons/gels pour ma prochaine grosse séance prévue.">Planifier demain</button>
       </div>
       <div class="chat-log" id="aiChatLog" style="flex:1;overflow-y:auto">
         <div class="chat-msg ai">
-          <strong>Coach GlycoLab prêt.</strong> Je reçois automatiquement vos vraies métriques du jour (CGM, GNB, réservoir 48h, repas, Score GI, HRV/Handgrip et règles apprises). Posez votre question ou cliquez sur une analyse rapide.
+          <strong>Coach GlycoLab prêt.</strong> Je reçois automatiquement vos vraies métriques du jour (courbes, sorties, prises notées, nuits, Score GI, HRV/Handgrip). Posez votre question ou cliquez sur une analyse rapide.
         </div>
       </div>
       <form id="aiChatForm" class="flex-between" style="gap:6px;padding-top:10px;border-top:1px solid var(--border)">
@@ -790,10 +877,12 @@
   <!-- Scripts -->
   <script src="./js/help-data.js"></script>
   <script src="./js/engine-cgm.js"></script>
+  <script src="./js/engine-ride.js"></script>
   <script src="./js/engine-fuel.js"></script>
   <script src="./js/engine-evo.js"></script>
   <script src="./js/api-clients.js"></script>
   <script src="./js/charts.js"></script>
+  <script src="./js/curves.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

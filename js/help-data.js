@@ -38,20 +38,14 @@ window.GlycoHelp = {
       `
     },
     lag: {
-      title: "Décalage Interstitiel (Lag Time +12 min)",
-      summary: "Le capteur a 12 à 15 min de retard sur le sang à l'effort.",
-      body: `
-        <p>Le FreeStyle Libre 2 mesure le glucose dans le <strong>liquide interstitiel</strong> sous la peau, pas directement dans le sang. Au repos, le retard est de 5–10 min ; sur le vélo, il monte à <strong>12–15 min</strong>.</p>
-        <p><strong>Règle d'or en selle :</strong> si le capteur affiche 92 mg/dL avec une pente descendante, votre sang est déjà proche de 80 mg/dL. Sur PC, GlycoLab affiche une courbe en pointillés <strong>projetée (+12 min)</strong> calculée via la dérivée <code>ΔG/Δt</code>.</p>
-      `
+      title: 'Extrapolation +12 min',
+      summary: 'Désactivée par défaut : elle ajoute du bruit.',
+      body: `<p>Le liquide interstitiel suit le sang avec retard. Prolonger la pente de 12 min semble logique, mais testé sur 14 000 mesures réelles à la minute, le calcul prédit la valeur à +12 min avec une erreur de 25 mg/dL, contre 17 mg/dL en gardant simplement la dernière mesure.</p><p>Pour décider en selle, regardez la valeur et la flèche de tendance, pas une projection.</p>`
     },
     compression: {
-      title: "Compression Lows & Rodage J1 / J15",
-      summary: "Les deux faux signaux majeurs du FreeStyle Libre 2.",
-      body: `
-        <p><strong>1. Rodage tissulaire (J1 et J15) :</strong> l'insertion du filament crée une micro-inflammation locale qui consomme du glucose pendant 12 à 24 h. GlycoLab exclut automatiquement J1 et J15 de vos baselines.</p>
-        <p><strong>2. Compression Lows :</strong> dormir appuyé sur le bras du capteur chasse le liquide interstitiel et génère une chute verticale (&lt; 68 mg/dL) suivie d'un rebond immédiat. GlycoLab les repère et les filtre en 1 clic.</p>
-      `
+      title: 'Creux de compression et signal suspect',
+      summary: 'Un creux abrupt des deux côtés est rarement physiologique.',
+      body: `<p>Dormir sur le bras du capteur fait chuter la mesure sans que le sang ne bouge. Dans une étude sur 72 porteurs de capteurs, ces artefacts duraient 45 min en médiane, pour 24 mg/dL (Facchinetti 2016, doi 10.1089/dia.2015.0250).</p><p>L\'application écarte la nuit les creux sous 80 mg/dL dont la remontée dépasse 3,5 mg/dL par minute, et signale à toute heure les variations d\'au moins 9 mg/dL par minute. C\'est une présomption : seule une glycémie au doigt tranche.</p>`
     },
     tank48: {
       title: "Réservoir de Glycogène Roulant 48h (FFTWR)",
@@ -123,15 +117,14 @@ window.GlycoHelp = {
       `
     },
     juggluco: {
-      title: "Acquisition FreeStyle Libre 2 (Juggluco 1 min vs LibreView 15 min)",
-      summary: "Comment récupérer vos courbes en 10 secondes.",
-      body: `
-        <p>GlycoLab accepte <strong>automatiquement</strong> les deux formats :</p>
-        <ul>
-          <li><strong>Option recommandée (1 point / min) — Juggluco sur Pixel 7 :</strong> lit directement le Libre 2 en Bluetooth continu sans scan NFC. Dans Juggluco → Menu → <em>Export</em> → <em>Stream (TSV/CSV)</em>, puis importez le fichier ici. Bonus : envoie la glycémie en direct sur votre Garmin Edge 1040.</li>
-          <li><strong>Option zéro bidouille (1 point / 15 min) — LibreView officiel :</strong> sur libreview.com → <em>Télécharger les données de glycémie (CSV)</em>, puis importez le fichier ici.</li>
-        </ul>
-      `
+      title: 'Lire Juggluco',
+      summary: 'Lecture directe sur le téléphone, ou import du fichier « Flux ».',
+      body: `<p><strong>Direct :</strong> sur le téléphone du capteur, activez le serveur web de Juggluco (menu gauche, Settings, Exchange data, Web server), puis touchez « Lire Juggluco » dans GlycoLab ouvert sur ce même téléphone. Seules les nouvelles mesures sont lues.</p><p><strong>Fichier :</strong> Juggluco, menu gauche, Exporter, Flux. Le numéro de capteur et son âge sont lus dans le fichier : les premières 24 h et la fin nominale à 15 jours sont calculées toutes seules.</p>`
+    },
+    indices: {
+      title: 'Les cinq indices',
+      summary: 'Chaque piste est notée de 0 à 100 sur cinq axes. Le plus bas donne l\'action.',
+      body: `<ul><li><strong>Validité :</strong> fiabilité de la mesure pour ce constat. Baisse quand le signal est suspect, quand il s\\'agit de valeurs basses, ou quand un jour sans vélo montre presque la même chose.</li><li><strong>Potentiel :</strong> taille de l\\'effet observé, sur une échelle fixe.</li><li><strong>Jouabilité :</strong> facilité d\\'exécution, barème fixé à l\\'avance.</li><li><strong>Sécurité :</strong> absence de risque, barème fixé à l\\'avance.</li><li><strong>Solidité :</strong> borne basse de la probabilité de répétition.</li></ul><p>Le pourcentage affiché est la probabilité de revoir le phénomène à la prochaine occasion, estimée par un modèle bêta-binomial à partir du nombre de fois observé. Il ne dit rien d\\'un gain de performance.</p>`
     },
     multisensor: {
       title: "Diagnostic Différentiel Multi-Capteurs (PC)",

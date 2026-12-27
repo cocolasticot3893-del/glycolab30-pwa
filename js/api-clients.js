@@ -201,7 +201,7 @@ window.GlycoAPIs = (function () {
   }
 
   /* Sync Wellness, Rides (+ multi-sensor streams for latest rides), and Planned J+1/J+2 Events */
-  async function icuSyncAll(athleteId, apiKey, oldestDate, newestDate) {
+  async function icuSyncAll(athleteId, apiKey, oldestDate, newestDate, opts = {}) {
     const id = (athleteId || "0").trim();
     const headers = icuHeaders(apiKey);
 
@@ -236,10 +236,12 @@ window.GlycoAPIs = (function () {
       };
     }
 
-    // Map Rides (Cycling / VirtualRide / Gravel / MTB)
+    // Vélo uniquement, trié du plus ancien au plus récent (l'API renvoie l'ordre inverse)
     const rideActs = (actArr || []).filter((a) =>
-      /ride|cycling|virtual|velo|gravel|mtb/i.test(a.type || "") && (a.moving_time || 0) >= 900
-    );
+      /ride|cycling|velo|gravel|mtb/i.test(a.type || "") && (a.moving_time || 0) >= 600
+    ).sort((x, y) => String(x.start_date_local).localeCompare(String(y.start_date_local)));
+    const [cgmFrom, cgmTo] = opts.cgmRange || [0, 0];
+    const have = opts.haveStreams || new Set();
 
     const syncedRides = [];
     for (let i = 0; i < rideActs.length; i++) {
@@ -248,18 +250,23 @@ window.GlycoAPIs = (function () {
       const dk = startLocal.slice(0, 10);
       const stTime = startLocal.slice(11, 16) || "09:00";
       const durMin = Math.round((a.moving_time || 0) / 60);
-      const kj = Math.round((a.icu_joules || a.joules || 0) / 1000) || Math.round(((a.icu_average_watts || a.average_watts || 200) * (a.moving_time || 0)) / 1000);
+      const measuredKj = Math.round((a.icu_joules || a.joules || 0) / 1000);
+      const manual = !measuredKj && !(a.stream_types || []).length;
+      const kj = measuredKj || (a.icu_average_watts ? Math.round((a.icu_average_watts * (a.moving_time || 0)) / 1000) : 0);
+      const startTs = new Date(startLocal.slice(0, 19)).getTime();
+      const elapsedMin = Math.max(a.elapsed_time || 0, a.moving_time || 0) / 60;
       const np = Math.round(a.icu_weighted_avg_watts || a.weighted_average_watts || a.average_watts || 0);
       const intensity = a.icu_intensity || 0;
       const zone = intensity >= 88 ? "SV2/PMA" : (intensity >= 74 ? "Tempo" : (intensity >= 58 ? "Z2" : "Train Low"));
 
-      // Fetch multi-sensor streams for the 4 most recent rides (to keep sync snappy)
+      // Flux détaillés : sorties couvertes par le capteur, à défaut les 4 dernières
       let stream = [];
       let maxCoreTemp = null;
-      if (i >= rideActs.length - 4 && a.id) {
+      const covered = cgmTo > cgmFrom && startTs < cgmTo && startTs + elapsedMin * 60000 > cgmFrom;
+      if (a.id && !manual && !have.has(a.id) && (covered || i >= rideActs.length - 4)) {
         try {
           const stRes = await fetch(
-            `${ICU_BASE}/activity/${encodeURIComponent(a.id)}/streams.json?types=time,watts,heartrate,core_temperature,dfa_a1,tyme_minute_volume,tyme_breathing_rate`,
+            `${ICU_BASE}/activity/${encodeURIComponent(a.id)}/streams.json?types=time,watts,heartrate,core_temperature,dfa_a1,tyme_minute_volume,tyme_breathing_rate,tidal_volume_min,respiration`,
             { headers }
           );
           if (stRes.ok) {
@@ -271,27 +278,29 @@ window.GlycoAPIs = (function () {
               Object.assign(byType, stData);
             }
             const tArr = byType.time || [];
-            const wArr = byType.watts || [];
-            const veArr = byType.tyme_minute_volume || [];
-            const rfArr = byType.tyme_breathing_rate || [];
-            const cArr = byType.core_temperature || [];
-            const dArr = byType.dfa_a1 || [];
-            const startTs = new Date(`${dk}T${stTime}:00`).getTime();
+            const all = { watts: byType.watts, ve: byType.tyme_minute_volume || byType.tidal_volume_min, rf: byType.tyme_breathing_rate || byType.respiration, coreTemp: byType.core_temperature, dfa: byType.dfa_a1, hr: byType.heartrate };
+            for (const v of all.coreTemp || []) if (v != null && (maxCoreTemp == null || v > maxCoreTemp)) maxCoreTemp = v;
+            if (maxCoreTemp != null) maxCoreTemp = +Number(maxCoreTemp).toFixed(2);
 
-            // Downsample to ~120 points for crisp SVG rendering
-            const step = Math.max(1, Math.floor(tArr.length / 120));
-            for (let k = 0; k < tArr.length; k += step) {
-              const ct = cArr[k] != null ? +Number(cArr[k]).toFixed(2) : null;
-              if (ct && (!maxCoreTemp || ct > maxCoreTemp)) maxCoreTemp = ct;
-              stream.push({
-                min: Math.round((tArr[k] || 0) / 60),
-                ts: startTs + (tArr[k] || 0) * 1000,
-                watts: wArr[k] != null ? Math.round(wArr[k]) : null,
-                ve: veArr[k] != null ? Math.round(veArr[k]) : null,
-                rf: rfArr[k] != null ? Math.round(rfArr[k]) : null,
-                coreTemp: ct,
-                dfa: dArr[k] != null ? +Number(dArr[k]).toFixed(2) : null
-              });
+            // Moyenne par tranche (temps réel écoulé, pauses comprises) au lieu d'un point isolé
+            const totalSec = tArr[tArr.length - 1] || 0;
+            const binSec = Math.max(60, Math.ceil(totalSec / 180 / 60) * 60);
+            const bins = new Map();
+            for (let k = 0; k < tArr.length; k++) {
+              const b = Math.floor((tArr[k] || 0) / binSec);
+              let o = bins.get(b);
+              if (!o) { o = {}; bins.set(b, o); }
+              for (const key of Object.keys(all)) {
+                const v = all[key] && all[key][k];
+                if (v == null || Number.isNaN(Number(v))) continue;
+                const c = o[key] || (o[key] = [0, 0]);
+                c[0] += Number(v); c[1]++;
+              }
+            }
+            for (const [b, o] of bins) {
+              const avg = (key, d) => (o[key] ? +(o[key][0] / o[key][1]).toFixed(d) : null);
+              const sec = (b + 0.5) * binSec;
+              stream.push({ min: Math.round(sec / 60), ts: startTs + sec * 1000, watts: avg("watts", 0), ve: avg("ve", 0), rf: avg("rf", 0), coreTemp: avg("coreTemp", 2), dfa: avg("dfa", 2), hr: avg("hr", 0) });
             }
           }
         } catch (_) {}
@@ -302,6 +311,10 @@ window.GlycoAPIs = (function () {
         icuId: a.id,
         date: dk,
         startTime: stTime,
+        startTs,
+        elapsedMin: +elapsedMin.toFixed(1),
+        manual,
+        icuCarbsG: a.carbs_ingested ?? null,
         name: a.name || "Sortie Intervals.icu",
         durationMin: durMin,
         kj,
@@ -327,6 +340,29 @@ window.GlycoAPIs = (function () {
       });
 
     return { wellnessMap, syncedRides, plannedEvents };
+  }
+
+  /* ---------------- 1 bis. JUGGLUCO, SERVEUR LOCAL DU TÉLÉPHONE ----------------
+     GET /x/stream : même tableau que l'export « Flux ». Le serveur autorise les requêtes d'autres origines. */
+  async function jugglucoFetch(baseUrl, secret, sinceTs) {
+    const base = (baseUrl || "http://127.0.0.1:17580").trim().replace(/\/+$/, "");
+    if (!/^https?:\/\/[^\s/]+/.test(base)) throw new Error("Adresse Juggluco invalide.");
+    const now = Math.floor(Date.now() / 1000);
+    const start = Math.max(Math.floor((sinceTs || 0) / 1000), now - 35 * 86400);
+    const token = (secret || "").trim();
+    const url = `${base}/x/stream?header&mg/dL&starttime=${start}&endtime=${now + 60}${token ? "&token=" + encodeURIComponent(token) : ""}`;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const res = await fetch(url, { signal: ctl.signal, cache: "no-store" });
+      if (res.status === 403) throw new Error("Juggluco refuse l'accès : vérifiez le secret.");
+      if (!res.ok) throw new Error(`Juggluco a répondu HTTP ${res.status}.`);
+      return await res.text();
+    } catch (e) {
+      if (e.name === "AbortError") throw new Error("Juggluco n'a pas répondu en 20 s.");
+      if (e instanceof TypeError) throw new Error("Juggluco injoignable. Ouvrez GlycoLab sur le téléphone du capteur, serveur web activé, et acceptez la demande de Chrome.");
+      throw e;
+    } finally { clearTimeout(timer); }
   }
 
   /* ---------------- 2. GITHUB GIST PRIVATE SYNC (PIXEL 7 <-> PC) ---------------- */
@@ -524,7 +560,7 @@ window.GlycoAPIs = (function () {
 
   async function geminiCall(apiKey, model, parts, responseMimeType = null) {
     if (!apiKey || !apiKey.trim()) {
-      throw new Error("Ajoutez votre clé API Gemini dans l'onglet 05 // Labo & Sync (stockée uniquement en local sur votre appareil).");
+      throw new Error("Ajoutez votre clé API Gemini dans l'onglet Labo & Sync (stockée uniquement en local sur votre appareil).");
     }
     const mdl = model || GEMINI_FALLBACK_MODELS[0];
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent`;
@@ -554,11 +590,13 @@ window.GlycoAPIs = (function () {
   }
 
   async function askGeminiCoach(apiKey, model, userQuestion, telemetryContext) {
-    const systemBrief = `Tu es le physiologiste nutrition & endurance de GlycoLab 30 pour un cycliste élite amateur (70 kg, régime peu carné / sans viande, test FreeStyle Libre 2 sur 30 jours).
+    const systemBrief = `Tu es le physiologiste nutrition & endurance de GlycoLab 30 pour un cycliste élite amateur (70 kg, peu de viande et de poisson, capteur FreeStyle Libre 2 lu par Juggluco).
 Règles strictes :
 - Réponds en français, direct, concret, actionnable (zéro blabla générique, zéro avertissement médical bateau).
 - Distingue toujours le mode Repos/Stabilité du mode Effort/Flux (hyperglycémie fonctionnelle normale en SV2/PMA).
-- Prends en compte le lag time (+12 min), l'osmolalité bidons, les FODMAPs J-1 et le lien digestion GI -> HRV/Handgrip.
+- Les repas hors vélo ne sont pas pesés : donne des repères en portions, jamais un total en grammes.
+- Distingue ce qui est mesuré, supposé et inconnu ; un capteur CGM est moins précis à l'effort et sous 70 mg/dL.
+- Prends en compte l'osmolalité bidons, les FODMAPs J-1 et le lien digestion GI -> HRV/Handgrip.
 Voici les données réelles actuelles de l'athlète (JSON) :
 ${JSON.stringify(telemetryContext, null, 2)}
 
@@ -601,6 +639,7 @@ Description utilisateur : ${textDescription || "(voir photo jointe)"}`;
     icuEnsureCustomFields,
     icuPushDailyWellness,
     icuSyncAll,
+    jugglucoFetch,
     gistPush,
     gistPull,
     askGeminiCoach,

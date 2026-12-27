@@ -2,10 +2,22 @@
 
 Application PWA dual-device (**Pixel 7** rapide au pouce ↔ **PC** workbench analytique multi-capteurs) conçue pour maximiser un test de 30 jours (2 capteurs FreeStyle Libre 2 : 4j Baseline + 21j Bloc Vélo + 5j Surcompensation).
 
+## Version 2 : courbes et alimentation à l'effort
+
+- **Courbes** : sorties recollées (départs oubliés compris), pic de départ, vagues, dérive, après-effort, nuit suivante, comparés aux jours sans vélo.
+- **Ravito en direct** : un bouton par prise, horodatée ; saisie après coup possible.
+- **Questions** : l'application demande ce que la courbe ne dit pas (origine d'un pic, ressenti d'un creux). Rien à peser.
+- **Tests terrain S1 à S5** : A/B à un seul paramètre, conclusion à partir de 3 sorties par bras.
+- **Cinq indices** par piste (validité, potentiel, jouabilité, sécurité, solidité) et probabilité de répétition.
+- **Juggluco** : lecture directe de `http://127.0.0.1:17580/x/stream` sur le téléphone, ou import de l'export « Flux ».
+- **Hors vélo non pesé** par défaut : repères en portions. Réservoir de glycogène et EA réapparaissent en cochant « Je pèse mes repas » dans Labo.
+
+Tests : `node --test tests/engine.test.mjs`. Données stockées sous `glycolab_state_v2` ; l'ancienne clé v1 est lue une fois et laissée intacte.
+
 ## Fonctionnalités clés
 
 - **Esthétique Swiss Bio-Atelier + Cockpit Nocturne** (bascule 1 clic `◐`).
-- **Nettoyage biophysique FreeStyle Libre 2** : exclusion automatique rodage J1 & J15, détection/filtrage des *compression lows* nocturnes, projection *Lag Time* (+12 min), séparation **Nuit Profonde (02h–05h)** vs **Effet de l'Aube (05h30–08h)**.
+- **Nettoyage biophysique FreeStyle Libre 2** : exclusion automatique des premières 24 h de chaque capteur, détection/filtrage des *compression lows* nocturnes, séparation **Nuit Profonde (02h–05h)** vs **Effet de l'Aube (05h30–08h)**.
 - **6 Modules WorldTour intégrés** :
   1. Réservoir de Glycogène roulant 48h couplé au planning J+1/J+2 (Intervals.icu `GET /events`).
   2. Concentration des bidons (**Osmolalité %**) + Pesée Avant/Après pour taux de sudation réel (L/h).

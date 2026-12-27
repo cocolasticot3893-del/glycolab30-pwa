@@ -1,0 +1,352 @@
+/* ==========================================================================
+   GLYCOLAB — VUES « COURBES », « RAVITO EN DIRECT » ET « TESTS TERRAIN »
+   S'appuie sur js/engine-ride.js ; aucun calcul physiologique ici.
+   ========================================================================== */
+
+window.GlycoCurves = (function () {
+  const MIN = 60000;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const hm = (ts) => new Date(ts).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const dm = (key) => key.slice(8) + "/" + key.slice(5, 7);
+  const dur = (m) => `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}`;
+  const sg = (v) => (v == null ? "—" : (v > 0 ? "+" : "") + v);
+  let api = null;
+  let state = null;
+  let liveTick = null;
+
+  const DEFAULT_PRODUCTS = [
+    { id: "p1", name: "Gorgées bidon", g: 10 },
+    { id: "p2", name: "Barre de riz", g: 30 },
+    { id: "p3", name: "Gel", g: 25 },
+    { id: "p4", name: "Banane", g: 25 }
+  ];
+
+  /* ---------------- GRAPHIQUES ---------------- */
+  function frame(W, H, pad, yMin, yMax, yTicks, xTicks, xOf) {
+    const y = (g) => pad.t + (H - pad.t - pad.b) * (1 - (Math.max(yMin, Math.min(yMax, g)) - yMin) / (yMax - yMin));
+    const grid = yTicks.map((v) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--border)" stroke-width="0.8"/><text x="${pad.l - 6}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" class="ax">${v}</text>`).join("")
+      + xTicks.map(([v, l]) => `<text x="${xOf(v).toFixed(1)}" y="${H - 9}" text-anchor="middle" class="ax">${l}</text>`).join("");
+    return { y, grid };
+  }
+
+  function path(pts, x, y, gapMs = 12 * MIN) {
+    let d = "", prev = null;
+    for (const p of pts) {
+      d += `${!prev || p.ts - prev.ts > gapMs ? "M" : "L"}${x(p).toFixed(1)},${y(p.g).toFixed(1)}`;
+      prev = p;
+    }
+    return d;
+  }
+
+  /* Toutes les sorties alignées sur le départ */
+  function renderOverlay(el, ov, selId) {
+    const rows = ov.rows.filter((r) => r.a);
+    if (!rows.length) { el.innerHTML = empty("Aucune sortie couverte par le capteur. Importez le flux Juggluco puis synchronisez Intervals.icu."); return; }
+    const W = 860, H = 280, pad = { l: 42, r: 14, t: 16, b: 28 }, from = -30, to = 180;
+    const X = (m) => pad.l + ((m - from) / (to - from)) * (W - pad.l - pad.r);
+    const { y, grid } = frame(W, H, pad, 50, 230, [70, 100, 140, 180, 220], [[0, "départ"], [30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"], [180, "3 h"]], X);
+    const S = window.GlycoCGM;
+    const bins = {};
+    const lines = rows.map((r) => {
+      const pts = S.smooth(S.slice(state.cgmPoints, r.o.start - 30 * MIN, Math.min(r.o.end, r.o.start + 180 * MIN)), 2.5);
+      for (const p of pts) { const b = Math.round((p.ts - r.o.start) / MIN / 5) * 5; (bins[b] = bins[b] || {})[r.o.id] = p.g; }
+      const on = r.o.id === selId;
+      return { on, d: `<path d="${path(pts, (p) => X((p.ts - r.o.start) / MIN), y)}" fill="none" stroke="${on ? "var(--signal)" : "var(--ink-faint)"}" stroke-width="${on ? 2.6 : 1.1}" opacity="${on ? 1 : 0.6}" data-outing="${esc(r.o.id)}" style="cursor:pointer"><title>${esc(dm(r.o.date))} ${hm(r.o.start)} · ${dur(r.o.durMin)}</title></path>` };
+    }).sort((a, b) => a.on - b.on);
+    const med = Object.keys(bins).map(Number).sort((a, b) => a - b)
+      .filter((b) => Object.keys(bins[b]).length >= Math.max(3, rows.length * 0.4))
+      .map((b) => ({ ts: b * MIN, g: window.GlycoRide.median(Object.values(bins[b])) }));
+    el.innerHTML = `<div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Glycémie de chaque sortie, alignée sur l'heure de départ">
+      <rect x="${pad.l}" y="${y(140)}" width="${W - pad.l - pad.r}" height="${y(70) - y(140)}" fill="var(--moss-soft)" opacity="0.55"/>
+      ${grid}<line x1="${X(0)}" x2="${X(0)}" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--ink)" stroke-width="1"/>
+      ${lines.map((l) => l.d).join("")}
+      <path d="${path(med, (p) => X(p.ts / MIN), y)}" fill="none" stroke="var(--ink)" stroke-width="3"/>
+    </svg></div>
+    <div class="chart-legend"><span class="legend-item"><span class="legend-swatch" style="background:var(--ink)"></span>Médiane des sorties</span><span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Sortie choisie</span><span class="legend-item"><span class="legend-swatch" style="background:var(--ink-faint)"></span>Autres sorties</span><span>mg/dL, zone verte 70 à 140</span></div>`;
+    el.querySelectorAll("[data-outing]").forEach((p) => p.addEventListener("click", () => select(p.dataset.outing)));
+  }
+
+  /* Une sortie : avant, pendant, après */
+  function renderOne(el, r) {
+    if (!r || !r.a) { el.innerHTML = empty("Choisissez une sortie dans le tableau."); return; }
+    const o = r.o, a = r.a, S = window.GlycoCGM;
+    const W = 860, H = 300, pad = { l: 42, r: 40, t: 20, b: 28 };
+    const t0 = o.start - 90 * MIN, t1 = Math.min(o.end + 150 * MIN, o.nextStart || Infinity);
+    const raw = S.slice(state.cgmPoints, t0, t1), pts = S.smooth(raw, 1.5);
+    const top = Math.max(180, ...pts.map((p) => p.g)) + 10, bot = Math.min(60, ...pts.map((p) => p.g)) - 5;
+    const X = (ts) => pad.l + ((ts - t0) / (t1 - t0)) * (W - pad.l - pad.r);
+    const step = o.durMin > 240 ? 60 : 30, xt = [];
+    for (let m = 0; m <= o.durMin; m += step) xt.push([o.start + m * MIN, m ? dur(m) : "départ"]);
+    const { y, grid } = frame(W, H, pad, bot, top, [70, 100, 140, 180, 220].filter((v) => v < top && v > bot), xt, X);
+    // Puissance moyennée
+    const base = H - pad.b, wMax = 420;
+    const watts = o.parts.flatMap((p) => (p.stream || []).filter((s) => s.watts != null && s.ts));
+    const area = watts.length > 2 ? `<path d="M${X(watts[0].ts).toFixed(1)},${base} ${watts.map((s) => `L${X(s.ts).toFixed(1)},${(base - (Math.min(wMax, s.watts) / wMax) * 90).toFixed(1)}`).join(" ")} L${X(watts[watts.length - 1].ts).toFixed(1)},${base}Z" fill="var(--cobalt)" opacity="0.18"/>` : "";
+    const marks = o.intakes.map((f) => `<line x1="${X(f.ts).toFixed(1)}" x2="${X(f.ts).toFixed(1)}" y1="${base}" y2="${base - 14}" stroke="var(--moss)" stroke-width="3"><title>${hm(f.ts)} ${esc(f.name)} ${f.g} g</title></line>`).join("");
+    const arts = a.artefacts.map((e) => `<rect x="${X(e.from).toFixed(1)}" width="${Math.max(3, X(e.to) - X(e.from)).toFixed(1)}" y="${pad.t}" height="${base - pad.t}" fill="var(--amber)" opacity="0.16"><title>Signal suspect</title></rect>`).join("");
+    const dot = (ts, g, label, below) => `<circle cx="${X(ts).toFixed(1)}" cy="${y(g).toFixed(1)}" r="4.5" fill="var(--signal)" stroke="var(--surface)" stroke-width="2"/><text x="${X(ts).toFixed(1)}" y="${(y(g) + (below ? 17 : -10)).toFixed(1)}" text-anchor="middle" class="lb">${label}</text>`;
+    const dots = [];
+    if (a.startPeak && a.startPeak.delta >= 15) dots.push(dot(o.start + a.startPeak.min * MIN, a.startPeak.g, a.startPeak.g, false));
+    if (a.startLow && a.startLow.g < 75) dots.push(dot(o.start + a.startLow.min * MIN, a.startLow.g, a.startLow.g, true));
+    if (a.regimeLow && a.regimeLow.g < 80) dots.push(dot(o.start + a.regimeLow.min * MIN, a.regimeLow.g, a.regimeLow.g, true));
+    if (a.postLow && a.postLow.g < 80) dots.push(dot(o.end + a.postLow.min * MIN, a.postLow.g, a.postLow.g, true));
+    el.innerHTML = `<div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Glycémie avant, pendant et après la sortie">
+      <rect x="${X(o.start).toFixed(1)}" width="${(X(o.end) - X(o.start)).toFixed(1)}" y="${pad.t}" height="${base - pad.t}" fill="var(--cobalt-soft)"/>
+      ${grid}<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(70)}" y2="${y(70)}" stroke="var(--signal)" stroke-width="1" stroke-dasharray="4 4"/>
+      ${area}${arts}${marks}
+      <path d="${path(pts, (p) => X(p.ts), y)}" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linejoin="round"/>${dots.join("")}
+      <text x="${(X(o.start) + 5).toFixed(1)}" y="${pad.t + 11}" class="ax">${esc(dm(o.date))} · ${hm(o.start)} à ${hm(o.end)}${o.estimatedStart ? " · départ estimé" : ""}</text>
+    </svg></div>
+    <div class="chart-legend"><span class="legend-item"><span class="legend-swatch" style="background:var(--ink)"></span>Glycémie (mg/dL)</span><span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt)"></span>Puissance</span><span class="legend-item"><span class="legend-swatch" style="background:var(--moss)"></span>Prise notée</span><span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>Signal suspect</span></div>`;
+  }
+
+  function renderNights(el, nights) {
+    if (!nights.length) { el.innerHTML = empty("Aucune nuit complète."); return; }
+    const W = 860, H = 210, pad = { l: 42, r: 14, t: 14, b: 44 };
+    const bw = (W - pad.l - pad.r) / nights.length;
+    const X = (i) => pad.l + bw * (i + 0.5);
+    const { y, grid } = frame(W, H, pad, 40, 130, [55, 70, 90, 110], [], X);
+    el.innerHTML = `<div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Glycémie de chaque nuit de 0h à 6h">
+      ${grid}<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(70)}" y2="${y(70)}" stroke="var(--signal)" stroke-width="1" stroke-dasharray="4 4"/>
+      ${nights.map((n, i) => { const c = n.below70 >= 15 ? "var(--signal)" : n.warmup ? "var(--ink-faint)" : "var(--ink)"; return `<g><title>${dm(n.date)} : moyenne ${n.mean}, de ${n.min} à ${n.max} mg/dL ; ${n.below70} % sous 70 ; ${n.artefactMin} min écartées</title>
+        <line x1="${X(i)}" x2="${X(i)}" y1="${y(n.max)}" y2="${y(n.min)}" stroke="${c}" stroke-width="6" opacity="0.3"/><circle cx="${X(i)}" cy="${y(n.mean)}" r="5" fill="${c}"/>
+        <text x="${X(i)}" y="${y(n.max) - 7}" text-anchor="middle" class="lb">${n.mean}</text>
+        <text x="${X(i)}" y="${H - 27}" text-anchor="middle" class="ax">${dm(n.date)}</text><text x="${X(i)}" y="${H - 12}" text-anchor="middle" class="ax">${n.prevKj ? n.prevKj + " kJ" : "repos"}</text></g>`; }).join("")}
+    </svg></div><div class="chart-legend"><span>Point : moyenne 0h-6h. Barre : minimum à maximum, creux de compression écartés. En bas : travail de la veille. Gris : capteur posé depuis moins de 24 h.</span></div>`;
+  }
+
+  const empty = (t) => `<div class="card-recessed" style="padding:22px;text-align:center;color:var(--ink-muted)">${esc(t)}</div>`;
+
+  /* ---------------- CINQ INDICES ---------------- */
+  function indices(idx, weak) {
+    return `<div class="ix-row">${Object.entries(idx).map(([k, v]) => `<div class="ix ${k === weak ? "weak" : ""}"><span>${esc(k)}</span><div class="ix-bar"><i style="width:${v}%"></i></div><b>${v}</b></div>`).join("")}</div>`;
+  }
+
+  function findingCard(f) {
+    const s = f.stat;
+    return `<article class="finding">
+      <div class="flex-between"><h3>${esc(f.title)}</h3>${s ? `<span class="prob" title="Intervalle à 80 % : ${s.lo} à ${s.hi} %"><b>${s.p} %</b> ${esc(f.statLabel)}</span>` : ""}</div>
+      <p>${esc(f.fact)}</p>
+      ${s ? `<p class="text-xs text-muted">Observé ${s.k} fois sur ${s.n}. Intervalle à 80 % : ${s.lo} à ${s.hi} %.</p>` : ""}
+      ${indices(f.idx, f.weak)}
+      <p class="text-xs"><b>Maillon faible, ${esc(f.weak)}.</b> ${esc(f.weakText)}</p>
+      <p class="todo"><b>À essayer.</b> ${esc(f.action)}${f.test ? ` <button class="btn btn-sm" data-goto-test="${f.test}">Test ${f.test}</button>` : ""}</p>
+      <p class="text-xs text-muted"><b>Pas prouvé.</b> ${esc(f.unknown)}</p>
+    </article>`;
+  }
+
+  /* ---------------- ONGLET COURBES ---------------- */
+  function select(id) { state.selectedOutingId = id; api.save(false); renderCurves(); }
+
+  function renderCurves() {
+    const ov = window.GlycoRide.overview(state);
+    const rows = ov.rows.filter((r) => r.a);
+    const sel = rows.find((r) => r.o.id === state.selectedOutingId) || rows[rows.length - 1] || null;
+    const last = state.cgmPoints[state.cgmPoints.length - 1];
+    const sensors = window.GlycoCGM.getSensors(state.cgmPoints);
+    const cur = sensors[sensors.length - 1];
+    $("curvesSub").textContent = last
+      ? `${rows.length} sortie${rows.length > 1 ? "s" : ""} et ${ov.nights.length} nuits couvertes. Dernière mesure : ${new Date(last.ts).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}.${cur ? ` Capteur ${cur.index}, posé le ${new Date(cur.start).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}, fin nominale le ${new Date(cur.nominalEnd).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}.` : ""}`
+      : "Aucune mesure. Lisez Juggluco en direct ou importez son export « Flux ».";
+
+    // Questions
+    const q = ov.questions;
+    $("questionsCard").classList.toggle("hidden", !q.total);
+    $("questionsCount").textContent = `${q.total} en attente`;
+    $("questionsList").innerHTML = q.list.map((x) => `<div class="q-item" data-q="${esc(x.id)}" data-kind="${x.kind}" data-ref="${esc(x.ref || "")}"><div>${esc(x.text)}</div><div class="pill-group mt-8">${x.choices.map((c) => `<button type="button" class="pill-btn" data-ans="${esc(c)}">${esc(c === "inconnu" ? "Je ne sais plus" : c)}</button>`).join("")}<button type="button" class="btn btn-sm btn-ghost" data-ans="">Passer</button></div></div>`).join("");
+    $("questionsList").querySelectorAll("[data-ans]").forEach((b) => b.addEventListener("click", () => answer(b.closest("[data-q]").dataset, b.dataset.ans)));
+
+    // Constats
+    $("findingsList").innerHTML = ov.findings.length ? ov.findings.map(findingCard).join("") : empty("Il faut au moins deux sorties couvertes par le capteur pour établir un constat.");
+    $("findingsList").querySelectorAll("[data-goto-test]").forEach((b) => b.addEventListener("click", () => { api.switchTab("tests"); $("test-" + b.dataset.gotoTest)?.scrollIntoView({ block: "center" }); }));
+
+    renderOverlay($("overlayChart"), ov, sel?.o.id);
+    renderOne($("outingChart"), sel);
+    renderNights($("nightsChart"), ov.nights);
+
+    // Tableau
+    const opts = (arm) => `<option value="">—</option>` + window.GlycoRide.TESTS.map((t) => ["A", "B"].map((x) => { const v = t.id + "-" + x; return `<option value="${v}" ${v === arm ? "selected" : ""}>${t.id} bras ${x}</option>`; }).join("")).join("");
+    $("outingsTable").querySelector("tbody").innerHTML = [...rows].reverse().map((r) => {
+      const { o, a } = r;
+      return `<tr class="${o.id === sel?.o.id ? "sel" : ""}">
+        <td><button class="linklike" data-pick="${esc(o.id)}">${dm(o.date)} ${hm(o.start)}</button></td>
+        <td class="mono">${dur(o.durMin)} · ${o.kj || "—"} kJ</td>
+        <td><button class="linklike" data-gh="${esc(o.id)}">${o.carbsGH != null ? o.carbsGH + " g/h" : "à saisir"}</button>${o.fuelSource ? `<div class="text-xs text-muted">${esc(o.fuelSource)}</div>` : ""}</td>
+        <td class="mono">${a.startPeak ? `${sg(a.startPeak.delta)} à ${a.startPeak.min} min` : "—"}</td>
+        <td class="mono">${a.startLow?.g ?? "—"}</td>
+        <td class="mono">${a.regimeMean ?? "—"} <span class="text-muted">CV ${a.regimeCV ?? "—"} %</span></td>
+        <td class="mono">${sg(a.drift)}</td>
+        <td class="mono">${a.postLow?.g ?? "—"}</td>
+        <td class="mono">${r.night ? r.night.mean : "—"}</td>
+        <td><select data-arm="${esc(o.id)}" aria-label="Bras du test">${opts(o.arm)}</select></td></tr>`;
+    }).join("") || `<tr><td colspan="10" class="text-muted">Aucune sortie couverte par le capteur.</td></tr>`;
+    $("outingsTable").querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => select(b.dataset.pick)));
+    $("outingsTable").querySelectorAll("[data-gh]").forEach((b) => b.addEventListener("click", () => {
+      const v = prompt("Glucides pris pendant cette sortie, en g par heure :", rows.find((r) => r.o.id === b.dataset.gh)?.o.carbsGH ?? "");
+      if (v == null || v.trim() === "") return;
+      setGH(b.dataset.gh, Number(v.replace(",", ".")), "saisi");
+    }));
+    $("outingsTable").querySelectorAll("[data-arm]").forEach((s) => s.addEventListener("change", () => {
+      const ride = state.rides.find((r) => r.id === s.dataset.arm);
+      if (ride) { ride.testArm = s.value; api.save(); api.rerender(); }
+    }));
+
+    // Réponses par type
+    $("tagStats").innerHTML = ov.tags.length
+      ? `<table class="data-table"><thead><tr><th>Origine</th><th>Fois</th><th>Hausse médiane</th><th>Retour au niveau de départ</th><th>Creux sous 75 ensuite</th></tr></thead><tbody>${ov.tags.map((t) => `<tr><td>${esc(t.tag)}</td><td class="mono">${t.n}</td><td class="mono">+${t.amp} mg/dL</td><td class="mono">${t.back != null ? t.back + " min après le pic" : "plus de 2 h"}</td><td class="mono">${t.dips}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="text-xs text-muted">Répondez à quelques questions ci-dessus : chaque pic identifié alimente ce tableau, sans rien peser.</p>`;
+  }
+
+  function setGH(outingId, gh, source) {
+    if (!Number.isFinite(gh) || gh < 0 || gh > 200) { api.toast("Valeur attendue entre 0 et 200 g/h.", "amber"); return; }
+    const ride = state.rides.find((r) => r.id === outingId);
+    if (!ride) return;
+    ride.carbsGH = Math.round(gh);
+    ride.carbsSource = source;
+    ride.totalCarbsG = Math.round((ride.carbsGH * (ride.elapsedMin || ride.durationMin)) / 60);
+    api.save(); api.rerender();
+  }
+
+  function answer(d, value) {
+    state.answered = state.answered || {};
+    state.answered[d.q] = value || "passé";
+    if (d.kind === "event" && value) { state.eventTags = state.eventTags || {}; state.eventTags[d.q] = value; }
+    if (d.kind === "fuel" && value) {
+      setGH(d.ref, { "0-30": 15, "30-60": 45, "60-80": 70, "80-90": 85, "> 90": 100 }[value], "déclaré");
+      return;
+    }
+    if (d.kind === "fuelall" && value) {
+      const gh = { "0-30": 15, "30-60": 45, "60-80": 70, "80-90": 85, "> 90": 100 }[value];
+      for (const r of window.GlycoRide.overview(state).rows) {
+        if (!r.a || r.o.carbsGH != null) continue;
+        const ride = state.rides.find((x) => x.id === r.o.id);
+        if (ride) { ride.carbsGH = gh; ride.carbsSource = "déclaré"; ride.totalCarbsG = Math.round((gh * r.o.durMin) / 60); }
+      }
+    }
+    api.save(); api.rerender();
+  }
+
+  /* ---------------- STYLE D'ALIMENTATION ---------------- */
+  const STYLE_Q = [
+    { id: "pace", label: "Vos repas", c: ["en bloc", "étalé"] },
+    { id: "coffee", label: "Café dans la journée", c: ["sans sucre", "sucré ou sirop", "pas de café"] },
+    { id: "snack", label: "Entre les repas", c: ["rien", "fruits", "oléagineux", "sucré"] },
+    { id: "last", label: "Dernier repas avant de rouler", c: ["plus de 3 h", "2 à 3 h", "1 à 2 h", "moins de 1 h"] },
+    { id: "dinner", label: "Dîner par rapport au déjeuner", c: ["plus léger", "équivalent", "plus copieux"] },
+    { id: "volume", label: "Quantités décidées par", c: ["la faim", "l'habitude", "un plan"] }
+  ];
+  function renderStyle() {
+    const st = state.style || {};
+    $("styleQuestions").innerHTML = STYLE_Q.map((q) => `<div class="field"><label>${esc(q.label)}</label><div class="pill-group">${q.c.map((c) => `<button type="button" class="pill-btn ${st[q.id] === c ? "active" : ""}" data-style="${q.id}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div></div>`).join("");
+    $("styleQuestions").querySelectorAll("[data-style]").forEach((b) => b.addEventListener("click", () => {
+      state.style = { ...(state.style || {}), [b.dataset.style]: b.dataset.v };
+      api.save(); api.rerender();
+    }));
+  }
+
+  function renderGuides(el, dateKey) {
+    const ov = window.GlycoRide.overview(state);
+    el.innerHTML = window.GlycoRide.offBikeGuides(ov.rows, ov.nights, state.plannedEvents, dateKey, state.style || {})
+      .map((g) => `<div class="guide"><b>${esc(g.t)}</b><span>${esc(g.d)}</span></div>`).join("");
+  }
+
+  /* ---------------- RAVITO EN DIRECT ---------------- */
+  function renderFuel() {
+    const prods = state.products && state.products.length ? state.products : DEFAULT_PRODUCTS;
+    const live = state.live || null;
+    const now = Date.now();
+    const log = (state.fuelLog || []).filter((f) => (live ? f.ts >= live.start - 10 * MIN : f.ts > now - 12 * 60 * MIN)).sort((a, b) => b.ts - a.ts);
+    const carbs = log.filter((f) => f.g > 0);
+    const total = carbs.reduce((a, f) => a + f.g, 0);
+    const elapsed = live ? (now - live.start) / MIN : 0;
+    const lastHour = carbs.filter((f) => f.ts > now - 60 * MIN).reduce((a, f) => a + f.g, 0);
+    const since = carbs.length ? Math.round((now - carbs[0].ts) / MIN) : null;
+    const target = Number(state.liveTarget) || state.evo.params.gutCeilingGH || 85;
+    const due = live ? Math.round((target * elapsed) / 60) - total : null;
+
+    $("fuelStatus").innerHTML = live
+      ? `<div class="grid grid-4"><div><span class="card-label">Sortie</span><div class="kpi-value">${dur(elapsed)}</div></div><div><span class="card-label">Total</span><div class="kpi-value">${total}<span class="kpi-unit">g</span></div></div><div><span class="card-label">Dernière heure</span><div class="kpi-value">${lastHour}<span class="kpi-unit">g</span></div></div><div><span class="card-label">Dernière prise</span><div class="kpi-value">${since ?? "—"}<span class="kpi-unit">min</span></div></div></div><p class="text-sm mt-8">${due > 12 ? `Retard de ${due} g sur ${target} g/h : rattraper en deux ou trois petites prises, pas d'un coup.` : due < -15 ? `Avance de ${-due} g sur ${target} g/h.` : `Au rythme de ${target} g/h.`}</p>`
+      : `<p class="text-sm text-muted">Touchez « Je pars » au départ, puis un bouton à chaque prise. L'heure exacte suffit à relier chaque pic à ce que vous avez mangé.</p>`;
+    $("fuelStartBtn").textContent = live ? "Terminer la sortie" : "Je pars";
+    $("fuelTarget").value = target;
+    $("fuelButtons").innerHTML = prods.map((p) => `<button type="button" class="fuel-btn" data-prod="${esc(p.id)}"><b>${esc(p.name)}</b><span>${p.g} g</span></button>`).join("")
+      + ["Ventre gêné", "Coup de mou"].map((t) => `<button type="button" class="fuel-btn mark" data-mark="${t}"><b>${t}</b><span>repère</span></button>`).join("");
+    $("fuelButtons").querySelectorAll("[data-prod]").forEach((b) => b.addEventListener("click", () => {
+      const p = prods.find((x) => x.id === b.dataset.prod);
+      addFuel({ g: p.g, name: p.name });
+    }));
+    $("fuelButtons").querySelectorAll("[data-mark]").forEach((b) => b.addEventListener("click", () => addFuel({ g: 0, name: b.dataset.mark })));
+    $("fuelLogList").innerHTML = log.length ? log.slice(0, 30).map((f) => `<div class="fuel-row"><span class="mono">${hm(f.ts)}</span><span>${esc(f.name)}</span><span class="mono">${f.g ? f.g + " g" : ""}</span><button class="btn-icon" data-del-fuel="${esc(f.id)}" aria-label="Supprimer">✕</button></div>`).join("") : "";
+    $("fuelLogList").querySelectorAll("[data-del-fuel]").forEach((b) => b.addEventListener("click", () => {
+      state.fuelLog = state.fuelLog.filter((f) => f.id !== b.dataset.delFuel);
+      api.save(); api.rerender();
+    }));
+    $("productsEdit").value = prods.map((p) => `${p.name} = ${p.g}`).join("\n");
+    clearInterval(liveTick);
+    if (live) liveTick = setInterval(() => { if ($("tab-velo").classList.contains("active") && document.activeElement?.id !== "productsEdit" && document.activeElement?.id !== "fuelTarget") renderFuel(); }, 30000);
+  }
+
+  function addFuel({ g, name, ts = Date.now() }) {
+    state.fuelLog = [...(state.fuelLog || []), { id: "f" + ts + Math.random().toString(36).slice(2, 6), ts, g, name }];
+    api.save();
+    if (navigator.vibrate) navigator.vibrate(30);
+    api.toast(`${name}${g ? ` ${g} g` : ""} noté à ${hm(ts)}.`, "moss");
+    renderFuel();
+  }
+
+  function bindFuel() {
+    $("fuelStartBtn").addEventListener("click", () => {
+      state.live = state.live ? null : { start: Date.now() };
+      api.save(); renderFuel();
+    });
+    $("fuelTarget").addEventListener("change", (e) => { state.liveTarget = Math.max(0, Math.min(150, Number(e.target.value) || 0)); api.save(); renderFuel(); });
+    $("fuelLateBtn").addEventListener("click", () => {
+      const d = $("fuelLateDate").value, t = $("fuelLateTime").value, g = Number($("fuelLateG").value), every = Number($("fuelLateEvery").value) || 0, until = $("fuelLateUntil").value;
+      if (!d || !t || !(g > 0)) { api.toast("Date, heure et grammes sont nécessaires.", "amber"); return; }
+      const name = $("fuelLateName").value.trim() || "Prise";
+      const first = new Date(`${d}T${t}:00`).getTime();
+      const last = every && until ? new Date(`${d}T${until}:00`).getTime() : first;
+      const add = [];
+      for (let ts = first; ts <= last && add.length < 100; ts += Math.max(5, every || 1e6) * MIN) add.push({ id: "f" + ts + Math.random().toString(36).slice(2, 6), ts, g, name });
+      state.fuelLog = [...(state.fuelLog || []), ...add];
+      api.save(); api.rerender();
+      api.toast(`${add.length} prise${add.length > 1 ? "s" : ""} ajoutée${add.length > 1 ? "s" : ""}.`, "moss");
+    });
+    $("productsSaveBtn").addEventListener("click", () => {
+      const list = $("productsEdit").value.split("\n").map((l, i) => {
+        const m = l.match(/^(.+?)\s*[=:]\s*(\d+(?:[.,]\d+)?)/);
+        return m ? { id: "p" + (i + 1), name: m[1].trim().slice(0, 24), g: Math.round(Number(m[2].replace(",", "."))) } : null;
+      }).filter(Boolean);
+      if (!list.length) { api.toast("Une ligne par produit, par exemple : Barre de riz = 30", "amber"); return; }
+      state.products = list; api.save(); renderFuel(); api.toast("Boutons mis à jour.", "moss");
+    });
+  }
+
+  /* ---------------- TESTS TERRAIN ---------------- */
+  function renderTests() {
+    const ov = window.GlycoRide.overview(state);
+    $("fieldTests").innerHTML = ov.tests.map((t) => {
+      const all = [...t.valuesA, ...t.valuesB];
+      const lo = Math.min(...all), hi = Math.max(...all), pos = (v) => (hi === lo ? 50 : 6 + (88 * (v - lo)) / (hi - lo));
+      const strip = (vals, arm) => `<div class="strip"><b>${arm}</b><div>${vals.map((v) => `<i style="left:${pos(v)}%" title="${v} ${t.unit}"></i>`).join("")}</div><span class="mono">${vals.length ? window.GlycoRide.median(vals) : "—"}</span></div>`;
+      return `<article class="protocol-card" id="test-${t.id}">
+        <div class="flex-between"><h3>${t.id}. ${esc(t.title)}</h3><span class="badge badge-${t.tone}">${esc(t.verdict)}</span></div>
+        <dl class="arms"><dt>A</dt><dd>${esc(t.A)}</dd><dt>B</dt><dd>${esc(t.B)}</dd><dt>=</dt><dd>${esc(t.keep)}</dd></dl>
+        ${all.length ? strip(t.valuesA, "A") + strip(t.valuesB, "B") : ""}
+        <p class="text-xs text-muted">Critère : ${esc(t.metric.toLowerCase())}, ${t.better === "bas" ? "plus bas" : "plus haut"} est mieux${t.diff != null ? `. Écart B moins A : ${sg(t.diff)} ${t.unit}` : ""}. Conclusion seulement à 3 sorties par bras, écart d'au moins ${t.threshold} ${t.unit} et séries séparées.</p>
+      </article>`;
+    }).join("");
+  }
+
+  function init(getState, hooks) {
+    api = hooks;
+    state = getState();
+    bindFuel();
+    const t = new Date();
+    $("fuelLateDate").value = window.GlycoCGM.toDateKey(t.getTime());
+  }
+  const setState = (s) => { state = s; };
+
+  return { init, setState, renderCurves, renderFuel, renderTests, renderStyle, renderGuides };
+})();

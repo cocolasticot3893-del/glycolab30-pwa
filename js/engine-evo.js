@@ -20,8 +20,9 @@ window.GlycoEvo = (function () {
   /* Detect Gastric Stasis on a specific ride */
   function detectRideStasis(ride, dayCGM) {
     if (!ride || !dayCGM || !dayCGM.points.length) return null;
-    const startTs = new Date(`${ride.date}T${ride.startTime || "09:00"}:00`).getTime();
-    const endTs = startTs + (ride.durationMin || 120) * 60000;
+    if (ride.carbsGH == null) return null; // sans apport connu, ni stase ni sous-alimentation ne sont diagnosticables
+    const startTs = ride.startTs || new Date(`${ride.date}T${ride.startTime || "09:00"}:00`).getTime();
+    const endTs = startTs + (ride.elapsedMin || ride.durationMin || 120) * 60000;
     const pts = dayCGM.points.filter((p) => p.ts >= startTs && p.ts <= endTs);
     if (pts.length < 4) return null;
 
@@ -104,7 +105,7 @@ window.GlycoEvo = (function () {
       const a = window.GlycoCGM.analyzeDay(state.cgmPoints, dk, state.settings.filterCompression);
       const dayNum = Math.floor((new Date(dk + "T12:00:00").getTime() - startMs) / 86400000) + 1;
       const phase = window.GlycoCGM.getPhaseInfo(Math.max(1, Math.min(30, dayNum)));
-      return a ? { ...a, dayNum, isWarmup: phase.isWarmup, sensor: phase.sensor } : null;
+      return a ? { ...a, dayNum, isWarmup: window.GlycoCGM.getSensors(state.cgmPoints).length ? a.sensorWarmup : phase.isWarmup, sensor: phase.sensor } : null;
     }).filter(Boolean);
   }
 
@@ -250,7 +251,7 @@ window.GlycoEvo = (function () {
           loop: "Boucle 1 — Baseline",
           tone: "cobalt",
           title: `Recalibrer votre GNB personnelle à ${learnedGNB} mg/dL`,
-          evidence: `Médiane mesurée sur ${gnbs.length} nuits propres (hors J1/J15 et compressions) vs valeur actuelle ${state.evo.params.personalGNB} mg/dL.`,
+          evidence: `Médiane mesurée sur ${gnbs.length} nuits (hors premières 24 h de capteur et creux de compression) vs valeur actuelle ${state.evo.params.personalGNB} mg/dL.`,
           patch: { personalGNB: learnedGNB },
           ruleText: `GNB personnelle ancrée à ${learnedGNB} mg/dL (alerte dérive < ${learnedGNB - 10} ou > ${learnedGNB + 10} mg/dL).`
         });
@@ -260,7 +261,7 @@ window.GlycoEvo = (function () {
     // Loop 2A: Gut Ceiling Progression (+10 g/h after >=2 clean rides near ceiling)
     const curCeiling = state.evo.params.gutCeilingGH;
     const cleanHighRides = state.rides.filter(
-      (r) => (r.durationMin || 0) >= 150 && (r.carbsGH || 0) >= curCeiling - 10 && (r.giScore || 0) <= 1 && !r.bonk
+      (r) => (r.durationMin || 0) >= 150 && (r.carbsGH || 0) >= curCeiling - 10 && r.giScore != null && r.giScore <= 1 && !r.bonk && r.carbsSource !== "déclaré"
     );
     if (cleanHighRides.length >= 2 && curCeiling < 115) {
       const nextCeiling = Math.min(120, curCeiling + 10);

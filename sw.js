@@ -1,4 +1,4 @@
-const CACHE_NAME = 'glycolab30-v1.0.2';
+const CACHE_NAME = 'glycolab30-v2.0.0';
 const ASSETS = [
   './',
   './index.html',
@@ -7,10 +7,12 @@ const ASSETS = [
   './icon.svg',
   './js/help-data.js',
   './js/engine-cgm.js',
+  './js/engine-ride.js',
   './js/engine-fuel.js',
   './js/engine-evo.js',
   './js/api-clients.js',
   './js/charts.js',
+  './js/curves.js',
   './js/app.js'
 ];
 
@@ -21,10 +23,11 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
+// Le cache est commun à toutes les PWA de cette origine : ne purger que les nôtres
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('glycolab30-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -32,6 +35,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  // Mesures Juggluco et requêtes non GET : jamais interceptées
+  if (event.request.method !== 'GET' || /\/x\/stream$/.test(url.pathname)) return;
   // Never cache live API calls
   if (
     url.hostname.includes('intervals.icu') ||
@@ -41,18 +46,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkResp) => {
-          if (networkResp && networkResp.status === 200 && event.request.method === 'GET') {
-            const copy = networkResp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return networkResp;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(event.request)
+      .then((resp) => {
+        if (resp && resp.status === 200) {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
 
