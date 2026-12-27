@@ -1,4 +1,4 @@
-const CACHE_NAME = 'glycolab30-v2.1.0';
+const CACHE_NAME = 'glycolab30-v2.4.0';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   './js/engine-evo.js',
   './js/api-clients.js',
   './js/charts.js',
+  './js/day-export.js',
   './js/curves.js',
   './js/app.js'
 ];

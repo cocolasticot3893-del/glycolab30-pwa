@@ -10,6 +10,7 @@
 !manifest.json
 *backup*
 *export*
+!js/day-export.js
 
 # Logs et fichiers système
 *.log

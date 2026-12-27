@@ -6,7 +6,7 @@ globalThis.window = {};
 const require = createRequire(import.meta.url);
 const vm = await import("node:vm");
 const fs = await import("node:fs");
-for (const f of ["engine-cgm", "engine-ride", "engine-fuel"]) vm.runInThisContext(fs.readFileSync(new URL(`../js/${f}.js`, import.meta.url), "utf8"));
+for (const f of ["engine-cgm", "engine-ride", "engine-fuel", "day-export"]) vm.runInThisContext(fs.readFileSync(new URL(`../js/${f}.js`, import.meta.url), "utf8"));
 const C = window.GlycoCGM, R = window.GlycoRide;
 const T0 = new Date("2026-03-02T00:00:00").getTime(), MIN = 60000;
 const series = (n, f, start = T0) => Array.from({ length: n }, (_, m) => ({ ts: start + m * MIN, g: Math.round(f(m)), source: "ble-1m", sid: "S1", age: 5000 + m }));
@@ -85,4 +85,49 @@ test("bilan : consommé moins ingéré, jamais négatif", () => {
   assert.deepEqual(R.carbBalance({ carbsUsed: 316, carbsGH: 130, durMin: 85 }), { used: 316, taken: 184, left: 132, fists: 3 });
   assert.equal(R.carbBalance({ carbsUsed: 100, carbsGH: 90, durMin: 180 }).left, 0);
   assert.equal(R.carbBalance({ carbsUsed: null, carbsGH: 90, durMin: 180 }), null);
+});
+
+test("ressenti et performance s'affichent à côté du verdict", () => {
+  const stream = Array.from({ length: 100 }, (_, m) => ({ ts: T0 + (600 + m) * MIN, watts: 200, hr: 125 }));
+  const [o] = R.buildOutings({ rides: [{ id: "x", date: "2026-03-02", startTs: T0 + 600 * MIN, elapsedMin: 100, kj: 1200, ftp: 320, icuRpe: 4, giScore: 1, testArm: "S3-B", stream }] });
+  assert.equal(o.eff, 1.6); assert.equal(o.rpe, 4);
+  const t = R.testResults([{ o, a: { startLow: { g: 90 } } }]).find((x) => x.id === "S3");
+  assert.deepEqual(t.extra.map((x) => x.B?.med), [1, 4, 1.6]); assert.equal(t.tone, "cobalt");
+});
+
+test("export d'une journée : contenu, inconnues signalées, aucun secret", () => {
+  const day = "2026-03-02", stream = Array.from({ length: 120 }, (_, m) => ({ ts: T0 + (600 + m) * MIN, watts: 210, hr: 130 }));
+  const state = {
+    cgmPoints: series(1440, (m) => 100 + (m > 480 && m < 560 ? 60 * Math.sin(((m - 480) / 80) * Math.PI) : 0)),
+    rides: [{ id: "r", icuId: "i999", name: "Sortie | test", date: day, startTs: T0 + 600 * MIN, elapsedMin: 120, kj: 1500, ftp: 400, stream }],
+    fuelLog: [{ id: "f", ts: T0 + 630 * MIN, g: 30, name: "Gel" }, { id: "g", ts: T0 + 2000 * MIN, g: 99, name: "Lendemain" }],
+    meals: [], dayNotes: { [day]: { text: "jambes lourdes", at: 1 } }, settings: { icuApiKey: "SECRET1", icuAthleteId: "i123", gistToken: "SECRET2" }
+  };
+  const md = window.GlycoExport.buildMarkdown(state, day);
+  for (const x of ["jambes lourdes", "Sortie / test", "10:30 | Prise | Gel, 30 g", "débit inconnu", "**sans réponse**", "Origine : inconnue"]) assert.ok(md.includes(x), x);
+  for (const x of ["SECRET", "i123", "i999", "Lendemain", "NaN", "undefined", "null"]) assert.ok(!md.includes(x), x);
+  const csv = window.GlycoExport.buildCsv(state, day).trim().split("\n");
+  assert.equal(csv.length, 1441); assert.equal(csv[0], "heure,glycemie_mgdl,watts,fc_bpm,glucides_g");
+  assert.equal(csv[1 + 630], "10:30,100,210,130,30");
+  assert.ok(window.GlycoExport.buildMarkdown({ ...state, cgmPoints: [], rides: [] }, "2026-03-05").includes("Aucune mesure"));
+});
+
+test("questions : aujourd'hui et hier seulement, les autres restent dans l'export", () => {
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  const row = (days) => ({ o: { id: "o" + days, start: now.getTime() - days * 1440 * MIN, end: now.getTime() - days * 1440 * MIN + 60 * MIN, durMin: 60, carbsGH: null, cls: "courte" }, a: {} });
+  const q = R.buildQuestions([row(0), row(1), row(6)], [], [], { answered: { fuel_o0: "passé" } });
+  assert.deepEqual(q.list.map((x) => x.id), ["fuel_o1"]); assert.equal(q.all.length, 3);
+});
+
+test("pack : une sortie absente de GlycoLab vient d'Intervals, sans modifier l'état", () => {
+  const state = { cgmPoints: series(1440, (m) => 100 + (m > 610 && m < 680 ? 50 * Math.sin(((m - 610) / 70) * Math.PI) : 0)), rides: [], meals: [], fuelLog: [], rev: 3 };
+  const before = window.GlycoExport.buildMarkdown(state, "2026-03-02", { brief: true });
+  assert.ok(before.includes("Aucune sortie") && before.includes("hors-sortie"));
+  const time = Array.from({ length: 7200 }, (_, i) => i);
+  const act = { id: "i1", type: "Ride", name: "Longue", start_date_local: "2026-03-02T10:00:00", moving_time: 7200, elapsed_time: 7200, icu_joules: 1.5e6, icu_ftp: 400, icu_rpe: 4 };
+  const full = window.GlycoExport.withIntervals(state, [{ activity: act, streams: { time, watts: time.map(() => 210), heartrate: time.map(() => 130) } }], [{ id: "2026-03-02", hrv: 101 }]);
+  const md = window.GlycoExport.buildMarkdown(full, "2026-03-02", { brief: true });
+  for (const x of ["### Longue, 10:00 à 12:00", "(sortie)", "RPE : 4/10", "HRV : 101"]) assert.ok(md.includes(x), x);
+  assert.ok(!md.includes("Aucune sortie")); assert.equal(state.rides.length, 0);
+  assert.equal(window.GlycoExport.withIntervals(full, [{ activity: act }]).rides.length, 1);
 });

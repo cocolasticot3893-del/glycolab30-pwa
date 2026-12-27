@@ -40,3 +40,8 @@ Tests : `node --test tests/engine.test.mjs`. Données stockées sous `glycolab_s
 3. Activez **GitHub Pages** (`Settings → Pages → Branch: main / root`).
 4. Ouvrez l'URL sur Chrome (Pixel 7) → **Ajouter à l'écran d'accueil**, et ouvrez la même URL sur votre PC.
 5. Cliquez sur **▶ Charger Démo 14j** pour tester toutes les courbes immédiatement avant la pose du capteur #1.
+
+## Export de la journée
+Onglet Courbes : `.md` prêt à coller dans une discussion avec une IA, `.csv` à la minute, copie ou partage Android. Généré par `js/day-export.js`, sans réseau, sans clé ni identifiant.
+
+Le « pack complet » réunit GlycoLab, Intervals.icu et PhysioPulse. Il est fabriqué par `physio-telemetry-pwa/day-pack.js`, chargé depuis la même origine ; sans lui, l'export simple reste disponible.

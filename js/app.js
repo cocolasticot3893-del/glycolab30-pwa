@@ -66,45 +66,14 @@
       strategy: {},    // débits visés par type de séance ; vide = valeurs par défaut
       fuelDeleted: [],
       prefsAt: 0,
+      dayNotes: {},    // note libre par jour : { texte, date de saisie }
       eventTags: {},   // excursion -> origine
       answered: {},
       style: {}
     };
   }
 
-  /* ---------- Mesures compactées : environ 7 octets par point au lieu de 60 ---------- */
-  function packPoints(points) {
-    const runs = [];
-    let run = null, pt = 0, pg = 0;
-    for (const p of points) {
-      const t = Math.round(p.ts / 1000), age0 = p.age != null ? Math.round(t / 60 - p.age) : null;
-      if (!run || run.sid !== (p.sid || "") || run.src !== p.source || (age0 != null && Math.abs(age0 - run.a0) > 1)) {
-        run = { sid: p.sid || "", src: p.source, a0: age0, d: [] };
-        runs.push(run); pt = 0; pg = 0;
-      }
-      run.d.push((t - pt).toString(36) + "." + (p.g - pg));
-      pt = t; pg = p.g;
-    }
-    return runs.map((r) => ({ ...r, d: r.d.join(" ") }));
-  }
-
-  function unpackPoints(runs) {
-    const out = [];
-    for (const r of runs || []) {
-      let t = 0, g = 0;
-      for (const x of (r.d || "").split(" ")) {
-        const i = x.indexOf(".");
-        if (i < 1) continue;
-        t += parseInt(x.slice(0, i), 36); g += Number(x.slice(i + 1));
-        if (!Number.isFinite(t) || !Number.isFinite(g)) break;
-        const p = { ts: t * 1000, g, source: r.src };
-        if (r.sid) p.sid = r.sid;
-        if (r.a0 != null) p.age = Math.round(t / 60 - r.a0);
-        out.push(p);
-      }
-    }
-    return out.sort((a, b) => a.ts - b.ts);
-  }
+  const { packPoints, unpackPoints } = window.GlycoCGM;
 
   function serialize(s) {
     const { cgmPoints, rev, ...rest } = s;
@@ -791,6 +760,7 @@
       $("dayMealsList").querySelectorAll("[data-del-meal]").forEach((btn) => {
         btn.addEventListener("click", () => {
           state.meals = state.meals.filter((m) => m.id !== btn.dataset.delMeal);
+          state.fuelDeleted = [...(state.fuelDeleted || []), btn.dataset.delMeal].slice(-500);
           saveState();
           renderAll();
         });
@@ -1336,9 +1306,9 @@
   function linkPayload() {
     const notes = {};
     for (const r of state.rides) {
-      if (r.icuId && (r.carbsGH != null || r.giScore != null || r.testArm)) notes[r.icuId] = { at: r.notedAt || 0, carbsGH: r.carbsGH ?? null, carbsSource: r.carbsSource || "", totalCarbsG: r.totalCarbsG ?? null, giScore: r.giScore ?? null, testArm: r.testArm || "" };
+      if (r.icuId && (r.carbsGH != null || r.giScore != null || r.rpe != null || r.testArm)) notes[r.icuId] = { at: r.notedAt || 0, carbsGH: r.carbsGH ?? null, carbsSource: r.carbsSource || "", totalCarbsG: r.totalCarbsG ?? null, giScore: r.giScore ?? null, rpe: r.rpe ?? null, testArm: r.testArm || "" };
     }
-    return { v: 1, cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {} } };
+    return { v: 1, cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, meals: state.meals, dayNotes: state.dayNotes || {}, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {} } };
   }
 
   /* Union des deux appareils ; à conflit, la note la plus récente gagne */
@@ -1354,9 +1324,14 @@
       const n = (remote.notes || {})[r.icuId];
       if (!n) continue;
       const newer = (n.at || 0) > (r.notedAt || 0);
-      for (const k of ["carbsGH", "carbsSource", "totalCarbsG", "giScore", "testArm"]) if (newer || r[k] == null || r[k] === "") r[k] = n[k];
+      for (const k of ["carbsGH", "carbsSource", "totalCarbsG", "giScore", "rpe", "testArm"]) if (newer || r[k] == null || r[k] === "") r[k] = n[k];
       if (newer) r.notedAt = n.at;
     }
+    const meals = new Map([...(remote.meals || []), ...state.meals].map((x) => [x.id, x]));
+    state.meals = [...meals.values()].filter((x) => !dead.has(x.id));
+    const days = { ...(remote.dayNotes || {}) };
+    for (const [k, v] of Object.entries(state.dayNotes || {})) if (!days[k] || (v.at || 0) >= (days[k].at || 0)) days[k] = v;
+    state.dayNotes = days;
     state.eventTags = { ...(remote.eventTags || {}), ...(state.eventTags || {}) };
     state.answered = { ...(remote.answered || {}), ...(state.answered || {}) };
     if ((remote.prefsAt || 0) > (state.prefsAt || 0) && remote.prefs) { Object.assign(state, remote.prefs); state.prefsAt = remote.prefsAt; }
@@ -1388,9 +1363,22 @@
     } finally { linkBusy = false; }
   }
 
+  /* Première ouverture d'une nouvelle journée : se placer sur aujourd'hui, sinon on note et exporte la veille */
+  function newDay() {
+    const today = todayKey();
+    if (state.isDemo || state.lastOpen === today) return;
+    const first = !state.lastOpen && !state.cgmPoints.length;
+    state.lastOpen = today;
+    if (first || state.activeDate === today) { saveState(false); return; }
+    state.activeDate = today;
+    saveState();
+    softRender();
+  }
+
   let autoRunning = false;
   async function autoSync() {
     if (autoRunning || document.visibilityState !== "visible" || state.isDemo) return;
+    newDay();
     autoRunning = true;
     try {
       const s = state.settings, now = Date.now();
@@ -1972,6 +1960,11 @@
     });
 
     window.addEventListener("storage", (e) => {
+      // Un autre onglet vient d'enregistrer : reprendre son état, sinon celui-ci l'écraserait
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try { state = hydrate(JSON.parse(e.newValue)); window.GlycoCurves.setState(state); softRender(); } catch { /* état illisible : garder le nôtre */ }
+        return;
+      }
       if (
         e.key === "GLOBAL_ATHLETE_VAULT_V1" ||
         e.key === "INTERVALS_ATHLETE_ID" ||
@@ -2011,7 +2004,7 @@
   }
 
   bindEvents();
-  window.GlycoCurves.init(() => state, { save: saveState, rerender: renderAll, toast, switchTab });
+  window.GlycoCurves.init(() => state, { save: saveState, rerender: renderAll, toast, switchTab, download: downloadFile });
   if (state.demoPurged) {
     toast(`${state.demoPurged.toLocaleString("fr-FR")} éléments de démonstration mêlés à vos données ont été retirés.`, "amber");
     delete state.demoPurged;

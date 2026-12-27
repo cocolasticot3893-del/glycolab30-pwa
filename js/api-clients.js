@@ -317,6 +317,7 @@ window.GlycoAPIs = (function () {
         icuCarbsG: a.carbs_ingested ?? null,
         carbsUsed: a.carbs_used ?? null,
         ftp: a.icu_ftp ?? null,
+        icuRpe: a.icu_rpe ?? null,
         name: a.name || "Sortie Intervals.icu",
         durationMin: durMin,
         kj,
@@ -365,6 +366,7 @@ window.GlycoAPIs = (function () {
       return await res.text();
     } catch (e) {
       if (e.name === "AbortError") throw new Error("Juggluco n'a pas répondu en 20 s.");
+      if (e instanceof TypeError && /\/\/(localhost|127\.)/.test(base) && !/Android/i.test(navigator.userAgent)) throw new Error("Page ouverte sur un ordinateur : 127.0.0.1 désigne cet ordinateur, pas le téléphone. Mettez l'adresse Wi-Fi du téléphone (http://192.168.x.x:17580) après avoir décoché « Local seulement » dans Juggluco, ou importez l'export « Flux ».");
       if (e instanceof TypeError) throw new Error("Juggluco injoignable. Ouvrez GlycoLab sur le téléphone du capteur, serveur web activé, et acceptez la demande de Chrome.");
       throw e;
     } finally { clearTimeout(timer); }

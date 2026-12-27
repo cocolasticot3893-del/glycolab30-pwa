@@ -598,6 +598,26 @@
             <div class="card-head"><span class="card-label">QUESTIONS SUR VOS COURBES</span><span class="badge badge-cobalt" id="questionsCount"></span></div>
             <div id="questionsList"></div>
           </div>
+          <div class="card mb-12" id="exportCard">
+            <div class="card-head"><span class="card-label">EXPORTER LA JOURNÉE</span><span class="badge badge-neutral" id="exportDate"></span></div>
+            <div class="field"><label for="dayNote">Note du jour : repas, ressenti, sommeil, ce que les capteurs ne voient pas</label>
+              <textarea id="dayNote" rows="3" placeholder="Ex. 8 h 15 crème de riz, 9 h café agave, jambes lourdes au départ"></textarea></div>
+            <div class="flex-wrap mt-8">
+              <button class="btn btn-sm btn-primary" id="packMdBtn" disabled>↓ Pack complet (.md)</button>
+              <button class="btn btn-sm" id="packShareBtn" hidden disabled>Partager le pack</button>
+              <button class="btn btn-sm" id="packCopyBtn" disabled>Copier le pack</button>
+            </div>
+            <p class="text-xs mono mt-8" id="packStatus" role="status" aria-live="polite"></p>
+            <p class="text-xs text-muted">Tout dans un fichier, pour Claude ou Gemini : glycémie, prises, note, séances et flux d'Intervals.icu, calculs et débriefs de PhysioPulse, 7 jours précédents.</p>
+            <details class="mt-8"><summary>Export simple, GlycoLab seul</summary>
+            <div class="flex-wrap mt-8">
+              <button class="btn btn-sm" id="exportMdBtn">↓ Télécharger (.md)</button>
+              <button class="btn btn-sm" id="exportShareBtn">Partager</button>
+              <button class="btn btn-sm" id="exportCopyBtn">Copier</button>
+              <button class="btn btn-sm" id="exportCsvBtn">↓ À la minute (.csv)</button>
+            </div></details>
+            <p class="text-xs text-muted mt-8">Le jour exporté est celui choisi en haut de page. Ni clé, ni identifiant de compte, ni position GPS.</p>
+          </div>
           <div class="card mb-12">
             <div class="card-head"><span class="card-label">TROIS PREMIÈRES HEURES, TOUTES SORTIES</span></div>
             <div id="overlayChart"></div>
@@ -607,7 +627,7 @@
             <div id="outingChart"></div>
             <div style="overflow-x:auto" class="mt-12">
               <table class="data-table" id="outingsTable">
-                <thead><tr><th>Départ</th><th>Sortie</th><th>Glucides</th><th>Ventre</th><th>Reste à recharger</th><th>Pic de départ</th><th>Creux 0-45 min</th><th>Moyenne ensuite</th><th>Dérive</th><th>Creux après</th><th>Nuit suivante</th><th>HRV / poigne J+1</th><th>Test</th></tr></thead>
+                <thead><tr><th>Départ</th><th>Sortie</th><th>Glucides</th><th>Ventre</th><th>RPE</th><th>W par bpm</th><th>Reste à recharger</th><th>Pic de départ</th><th>Creux 0-45 min</th><th>Moyenne ensuite</th><th>Dérive</th><th>Creux après</th><th>Nuit suivante</th><th>HRV / poigne J+1</th><th>Test</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -698,7 +718,7 @@
         <section class="tab-panel" id="tab-labo">
           <div class="section-header">
             <div>
-              <span class="section-index">05 // LABO DIGESTION &amp; CONNECTIVITÉ</span>
+              <span class="section-index">06 // LABO DIGESTION &amp; CONNECTIVITÉ</span>
               <h2 class="section-title">Corrélations GI ↔ Forme &amp; Synchronisation</h2>
               <p class="section-sub">Quantifier l'effet de la digestion sur HRV / Handgrip • Import FreeStyle Libre 2 • APIs Intervals.icu, Gist &amp; Gemini</p>
             </div>
@@ -734,12 +754,12 @@
               </p>
               <div class="form-row-2">
                 <div class="field"><label for="cfgJuggUrl">Serveur Juggluco</label><input type="text" id="cfgJuggUrl" placeholder="http://127.0.0.1:17580" /></div>
-                <div class="field"><label for="cfgJuggSecret">Secret (si activé)</label><input type="password" id="cfgJuggSecret" autocomplete="off" /></div>
+                <div class="field"><label for="cfgJuggSecret">api_secret (le même que dans Juggluco)</label><input type="password" id="cfgJuggSecret" autocomplete="off" /></div>
               </div>
               <label class="text-sm"><input type="checkbox" id="cfgAutoJugg" /> Lire Juggluco tout seul, à l'ouverture puis toutes les 5 min</label>
               <div class="text-xs text-muted" id="juggAutoStatus"></div>
               <button class="btn btn-sm btn-primary mt-8 mb-12" id="laboJuggBtn">↻ Lire Juggluco maintenant</button>
-              <p class="text-xs text-muted mb-12">À faire sur le téléphone du capteur : Juggluco, menu gauche, Settings, Exchange data, Web server activé. Chrome demandera l'accès aux applications de l'appareil. Sinon, importez l'export « Flux » :</p>
+              <p class="text-xs text-muted mb-12">À faire sur le téléphone du capteur : Juggluco, menu gauche, Settings, Exchange data, Web server : mettre un api_secret de 8 caractères ou plus, cocher « Actif ». Depuis un ordinateur, décocher « Local seulement » et mettre ici l'adresse Wi-Fi du téléphone à la place de 127.0.0.1. Chrome demandera l'accès aux applications de l'appareil. Sinon, importez l'export « Flux » :</p>
               <input type="file" id="cgmFileInput" accept=".csv,.tsv,.txt,.json" style="width:100%;margin-bottom:10px" />
               <div id="cgmImportLog" class="text-xs mono text-muted"></div>
               <div class="divider"></div>
@@ -893,6 +913,7 @@
   <script src="./js/engine-evo.js"></script>
   <script src="./js/api-clients.js"></script>
   <script src="./js/charts.js"></script>
+  <script src="./js/day-export.js"></script>
   <script src="./js/curves.js"></script>
   <script src="./js/app.js"></script>
 </body>

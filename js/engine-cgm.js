@@ -838,7 +838,43 @@ window.GlycoCGM = (function () {
     };
   }
 
+  /* ---------- Mesures compactées : environ 7 octets par point au lieu de 60 ---------- */
+  function packPoints(points) {
+    const runs = [];
+    let run = null, pt = 0, pg = 0;
+    for (const p of points) {
+      const t = Math.round(p.ts / 1000), age0 = p.age != null ? Math.round(t / 60 - p.age) : null;
+      if (!run || run.sid !== (p.sid || "") || run.src !== p.source || (age0 != null && Math.abs(age0 - run.a0) > 1)) {
+        run = { sid: p.sid || "", src: p.source, a0: age0, d: [] };
+        runs.push(run); pt = 0; pg = 0;
+      }
+      run.d.push((t - pt).toString(36) + "." + (p.g - pg));
+      pt = t; pg = p.g;
+    }
+    return runs.map((r) => ({ ...r, d: r.d.join(" ") }));
+  }
+
+  function unpackPoints(runs) {
+    const out = [];
+    for (const r of runs || []) {
+      let t = 0, g = 0;
+      for (const x of (r.d || "").split(" ")) {
+        const i = x.indexOf(".");
+        if (i < 1) continue;
+        t += parseInt(x.slice(0, i), 36); g += Number(x.slice(i + 1));
+        if (!Number.isFinite(t) || !Number.isFinite(g)) break;
+        const p = { ts: t * 1000, g, source: r.src };
+        if (r.sid) p.sid = r.sid;
+        if (r.a0 != null) p.age = Math.round(t / 60 - r.a0);
+        out.push(p);
+      }
+    }
+    return out.sort((a, b) => a.ts - b.ts);
+  }
+
   return {
+    packPoints,
+    unpackPoints,
     toDateKey,
     parseCGMFile,
     lowerBound,

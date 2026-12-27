@@ -142,6 +142,7 @@ window.GlycoCurves = (function () {
   function select(id) { state.selectedOutingId = id; api.save(false); renderCurves(); }
 
   function renderCurves() {
+    renderExport();
     const ov = window.GlycoRide.overview(state);
     const rows = ov.rows.filter((r) => r.a);
     const sel = rows.find((r) => r.o.id === state.selectedOutingId) || rows[rows.length - 1] || null;
@@ -176,6 +177,8 @@ window.GlycoCurves = (function () {
         <td class="mono">${dur(o.durMin)} · ${o.kj || "—"} kJ<div class="text-xs text-muted">${window.GlycoRide.CLASSES[o.cls].label}${o.hardMin ? `, ${o.hardMin} min dures` : ""}</div></td>
         <td><button class="linklike" data-gh="${esc(o.id)}">${o.carbsGH != null ? o.carbsGH + " g/h" : "à saisir"}</button>${o.fuelSource ? `<div class="text-xs text-muted">${esc(o.fuelSource)}</div>` : ""}</td>
         <td><select data-gi="${esc(o.id)}" aria-label="Gêne digestive de 0 à 5">${["", 0, 1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${(v === "" ? !o.giKnown : o.giKnown && o.gi === v) ? "selected" : ""}>${v === "" ? "—" : v}</option>`).join("")}</select></td>
+        <td><select data-rpe="${esc(o.id)}" aria-label="Effort perçu de 1 à 10">${["", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => `<option value="${v}" ${(v === "" ? o.rpe == null : o.rpe === v) ? "selected" : ""}>${v === "" ? "—" : v}</option>`).join("")}</select></td>
+        <td class="mono">${o.eff ?? "—"}</td>
         <td class="mono">${r.bal ? `${r.bal.left} g <span class="text-muted">sur ${r.bal.used}</span>` : "—"}</td>
         <td class="mono">${a.startPeak ? `${sg(a.startPeak.delta)} à ${a.startPeak.min} min` : "—"}</td>
         <td class="mono">${a.startLow?.g ?? "—"}</td>
@@ -185,7 +188,7 @@ window.GlycoCurves = (function () {
         <td class="mono">${r.night ? r.night.mean : "—"}</td>
         <td class="mono">${r.next.hrv ?? "—"} / ${r.next.grip ?? "—"}</td>
         <td><select data-arm="${esc(o.id)}" aria-label="Bras du test">${opts(o.arm)}</select></td></tr>`;
-    }).join("") || `<tr><td colspan="13" class="text-muted">Aucune sortie couverte par le capteur.</td></tr>`;
+    }).join("") || `<tr><td colspan="15" class="text-muted">Aucune sortie couverte par le capteur.</td></tr>`;
     $("outingsTable").querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => select(b.dataset.pick)));
     $("outingsTable").querySelectorAll("[data-gh]").forEach((b) => b.addEventListener("click", () => {
       const v = prompt("Glucides pris pendant cette sortie, en g par heure :", rows.find((r) => r.o.id === b.dataset.gh)?.o.carbsGH ?? "");
@@ -195,6 +198,10 @@ window.GlycoCurves = (function () {
     $("outingsTable").querySelectorAll("[data-arm]").forEach((s) => s.addEventListener("change", () => {
       const ride = state.rides.find((r) => r.id === s.dataset.arm);
       if (ride) { ride.testArm = s.value; ride.notedAt = Date.now(); api.save(); api.rerender(); }
+    }));
+    $("outingsTable").querySelectorAll("[data-rpe]").forEach((s) => s.addEventListener("change", () => {
+      const ride = state.rides.find((r) => r.id === s.dataset.rpe);
+      if (ride) { ride.rpe = s.value === "" ? null : Number(s.value); ride.notedAt = Date.now(); api.save(); api.rerender(); }
     }));
     $("outingsTable").querySelectorAll("[data-gi]").forEach((s) => s.addEventListener("change", () => {
       const ride = state.rides.find((r) => r.id === s.dataset.gi);
@@ -226,14 +233,6 @@ window.GlycoCurves = (function () {
     if (d.kind === "fuel" && value) {
       setGH(d.ref, Number(value), "déclaré");
       return;
-    }
-    if (d.kind === "fuelall" && value) {
-      const gh = Number(value), list = d.ref === "intense" ? ["tempo", "intense"] : ["courte", "longue"];
-      for (const r of window.GlycoRide.overview(state).rows) {
-        if (!r.a || r.o.carbsGH != null || !list.includes(r.o.cls)) continue;
-        const ride = state.rides.find((x) => x.id === r.o.id);
-        if (ride) { ride.carbsGH = gh; ride.carbsSource = "déclaré"; ride.notedAt = Date.now(); ride.totalCarbsG = Math.round((gh * r.o.durMin) / 60); }
-      }
     }
     api.save(); api.rerender();
   }
@@ -373,15 +372,78 @@ window.GlycoCurves = (function () {
         <div class="flex-between"><h3>${t.id}. ${esc(t.title)}</h3><span class="badge badge-${t.tone}">${esc(t.verdict)}</span></div>
         <dl class="arms"><dt>A</dt><dd>${esc(t.A)}</dd><dt>B</dt><dd>${esc(t.B)}</dd><dt>=</dt><dd>${esc(t.keep)}</dd></dl>
         ${all.length ? strip(t.valuesA, "A") + strip(t.valuesB, "B") : ""}
+        ${t.extra.some((x) => x.A || x.B) ? `<table class="data-table"><thead><tr><th>À côté</th><th>A</th><th>B</th></tr></thead><tbody>${t.extra.map((x) => `<tr><td>${esc(x.label)}</td>${[x.A, x.B].map((v) => `<td class="mono">${v ? `${+v.med.toFixed(2)} <span class="text-muted">n=${v.n}</span>` : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}
         <p class="text-xs text-muted">Critère : ${esc(t.metric.toLowerCase())}, ${t.better === "bas" ? "plus bas" : "plus haut"} est mieux${t.diff != null ? `. Écart B moins A : ${sg(t.diff)} ${t.unit}` : ""}. Conclusion seulement à 3 sorties par bras, écart d'au moins ${t.threshold} ${t.unit} et séries séparées.</p>
       </article>`;
     }).join("");
+  }
+
+  /* ---------------- EXPORT DE LA JOURNÉE ---------------- */
+  let noteDate = null;
+  function renderExport() {
+    const dk = state.activeDate, el = $("dayNote");
+    $("exportDate").textContent = new Date(dk + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+    if (document.activeElement !== el || noteDate !== dk) el.value = (state.dayNotes || {})[dk]?.text || "";
+    noteDate = dk;
+    loadPack();
+  }
+
+  /* Pack complet : fabriqué par le module de PhysioPulse, publié sur la même origine */
+  let packState = "";
+  async function loadPack() {
+    if (packState) return;
+    packState = "chargement";
+    const btns = ["packMdBtn", "packShareBtn", "packCopyBtn"].map($);
+    const status = (m, tone) => { $("packStatus").textContent = m; $("packStatus").classList.toggle("text-signal", tone === "crit"); };
+    try {
+      const pack = await import(new URL("../physio-telemetry-pwa/day-pack.js", location.href).href);
+      pack.bindPackButtons({
+        download: btns[0], share: btns[1], copy: btns[2], onStatus: status,
+        getOptions: () => {
+          saveNote();
+          return { date: state.activeDate, athleteId: state.settings.icuAthleteId, apiKey: state.settings.icuApiKey, glycoState: state.isDemo ? null : state };
+        }
+      });
+      btns.forEach((b) => { b.disabled = false; });
+      status("");
+      packState = "prêt";
+    } catch {
+      packState = "";
+      status("Pack complet indisponible pour l'instant (hors ligne, ou PhysioPulse pas à jour). L'export simple reste possible.");
+    }
+  }
+  function saveNote() {
+    const text = $("dayNote").value.trim(), old = (state.dayNotes || {})[noteDate]?.text || "";
+    if (!noteDate || text === old) return;
+    state.dayNotes = { ...(state.dayNotes || {}), [noteDate]: { text, at: Date.now() } };
+    api.save();
+  }
+  function bindExport() {
+    const dk = () => { saveNote(); return state.activeDate; };
+    const md = () => window.GlycoExport.buildMarkdown(state, dk());
+    const say = (m, tone = "moss") => api.toast(m, tone);
+    $("dayNote").addEventListener("change", saveNote);
+    $("exportMdBtn").addEventListener("click", () => { api.download(`GlycoLab_${dk()}.md`, md(), "text/markdown"); say("Journée téléchargée."); });
+    $("exportCsvBtn").addEventListener("click", () => { api.download(`GlycoLab_${dk()}_1min.csv`, window.GlycoExport.buildCsv(state, dk()), "text/csv"); say("Série à la minute téléchargée."); });
+    $("exportCopyBtn").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(md()); say("Journée copiée : collez-la dans la discussion."); }
+      catch { say("Copie refusée par le navigateur : utilisez Télécharger.", "amber"); }
+    });
+    // Android partage un .txt, pas un .md
+    const file = () => new File([md()], `GlycoLab_${dk()}.txt`, { type: "text/plain" });
+    const can = !!navigator.canShare && navigator.canShare({ files: [new File(["x"], "x.txt", { type: "text/plain" })] });
+    $("exportShareBtn").hidden = !can;
+    $("exportShareBtn").addEventListener("click", async () => {
+      try { await navigator.share({ files: [file()], title: "Journée GlycoLab" }); }
+      catch (e) { if (e.name !== "AbortError") say("Partage impossible : utilisez Copier ou Télécharger.", "amber"); }
+    });
   }
 
   function init(getState, hooks) {
     api = hooks;
     state = getState();
     bindFuel();
+    bindExport();
     const t = new Date();
     $("fuelLateDate").value = window.GlycoCGM.toDateKey(t.getTime());
   }

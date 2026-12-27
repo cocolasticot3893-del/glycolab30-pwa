@@ -51,6 +51,17 @@ window.GlycoRide = (function () {
     const cls = (seen ? hard >= 8 : z.includes("SV2/PMA")) ? "intense" : (seen ? hard + tempo >= 30 : z.includes("Tempo")) ? "tempo" : durMin >= 150 ? "longue" : "courte";
     return { cls, hardMin: seen ? Math.round(hard) : null };
   }
+  /* Performance sous-maximale : watts par battement, entre 30 et 90 min, sur les minutes à 50-80 % de la FTP.
+     Comparable d'un jour à l'autre à terrain et température proches ; quelques pour cent d'écart sont du bruit. */
+  function efficiency(parts, start) {
+    const w = [], h = [];
+    for (const r of parts) for (const p of r.stream || []) {
+      const m = (p.ts - start) / MIN;
+      if (m < 30 || m > 90 || !r.ftp || !p.hr || p.watts < 0.5 * r.ftp || p.watts > 0.8 * r.ftp) continue;
+      w.push(p.watts); h.push(p.hr);
+    }
+    return w.length >= 10 ? +(mean(w) / mean(h)).toFixed(2) : null;
+  }
   const targetFor = (state, cls) => Number((state.strategy || {})[cls]) || CLASSES[cls].gh;
 
   /* ---------- Échelle de débit : 2 sorties confortables d'au moins 75 min valident un palier ---------- */
@@ -115,6 +126,8 @@ window.GlycoRide = (function () {
         maxCore: cores.length ? Math.max(...cores) : null,
         gi: Math.max(0, ...g.parts.map((r) => r.giScore || 0)),
         ...effortClass(g.parts, durMin),
+        eff: efficiency(g.parts, g.start),
+        rpe: main.rpe ?? main.icuRpe ?? null,
         carbsUsed: g.parts.reduce((a, r) => a + (r.carbsUsed || 0), 0) || null,
         discomfort: log.some((f) => f.ts >= g.start && f.ts <= g.end + 60 * MIN && f.name === "Ventre gêné"),
         giKnown: g.parts.some((r) => r.giScore != null),
@@ -456,11 +469,11 @@ window.GlycoRide = (function () {
       A: "Une prise de 25 à 45 g toutes les 30 à 40 min.",
       B: "Une prise de 12 à 20 g toutes les 10 à 15 min, même débit horaire.",
       keep: "Même produits, même débit, sortie d'au moins 2 h 30." },
-    { id: "S3", title: "Fenêtre avant le départ", metric: "Creux de départ", unit: "mg/dL", better: "haut", threshold: 12,
+    { id: "S3", title: "Matin de vélo : ordre du petit-déjeuner", metric: "Creux des 45 premières minutes", unit: "mg/dL", better: "haut", threshold: 12,
       get: (r) => r.a.startLow?.g,
-      A: "Dernier glucide (café sucré, fruit) 30 à 90 min avant.",
-      B: "Rien entre 2 h avant et 10 min avant ; 20 g au moment de partir.",
-      keep: "Même petit-déjeuner, 45 premières minutes en endurance." },
+      A: "Habitude : café, agave, cacahuète et banane au lever, crème de riz ensuite.",
+      B: "Crème de riz d'abord, dès le lever. Café et cacahuète après. Banane gardée pour les 10 dernières minutes ou le début de la sortie.",
+      keep: "Mêmes aliments, mêmes quantités, même délai entre lever et départ, première heure en endurance." },
     { id: "S4", title: "Endurance longue : 90 ou 110 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", threshold: 12,
       get: (r) => r.a.drift,
       A: "90 g/h, glucose et fructose à 1:0,8.",
@@ -475,7 +488,12 @@ window.GlycoRide = (function () {
       get: (r) => (r.o.giKnown ? r.o.gi : null),
       A: "Boisson 1:0,8 classique.",
       B: "Hydrogel maison 1:0,8, eau peu calcaire, préparé la veille.",
-      keep: "Même débit (110 g/h ou plus), même volume d'eau, au moins 2 h 30. Noter le ventre après chaque sortie." }
+      keep: "Même débit (110 g/h ou plus), même volume d'eau, au moins 2 h 30. Noter le ventre après chaque sortie." },
+    { id: "S7", title: "Crème de riz : sucre de coco ou fructose", metric: "Effort perçu (RPE)", unit: "pt", better: "bas", threshold: 1,
+      get: (r) => r.o.rpe,
+      A: "Crème de riz avec sucre de coco.",
+      B: "Crème de riz avec la même quantité de fructose.",
+      keep: "Même ordre du petit-déjeuner, même portion de riz, sorties longues de puissance semblable. La glycémie ne départage pas : dans l'essai riz + fructose, elle était identique alors que l'endurance montait d'environ 5 %." }
   ];
 
   function testResults(rows) {
@@ -495,7 +513,11 @@ window.GlycoRide = (function () {
         else if (bad && apart) { verdict = "A nettement meilleur sur ce critère"; tone = "signal"; }
         else { verdict = "Non concluant : séries qui se chevauchent ou écart trop petit"; tone = "amber"; }
       }
-      return { ...t, valuesA: A, valuesB: B, diff, verdict, tone };
+      // Ressenti et performance : lus à côté du critère principal, jamais fondus dans le verdict
+      const side = (arm, get) => { const v = rows.filter((r) => r.o.arm === t.id + "-" + arm).map(get).filter((x) => x != null); return v.length ? { med: median(v), n: v.length } : null; };
+      const extra = [["Ventre (0 à 5)", (r) => (r.o.giKnown ? r.o.gi : null)], ["Effort perçu (RPE 1 à 10)", (r) => r.o.rpe], ["Watts par battement, 30 à 90 min", (r) => r.o.eff]]
+        .map(([label, get]) => ({ label, A: side("A", get), B: side("B", get) }));
+      return { ...t, valuesA: A, valuesB: B, diff, verdict, tone, extra };
     });
   }
 
@@ -505,22 +527,22 @@ window.GlycoRide = (function () {
     const seen = state.answered || {};
     const fmt = (ts) => new Date(ts).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const q = [];
-    const G = { endurance: ["courte", "longue"], intense: ["tempo", "intense"] };
-    for (const [key, list] of Object.entries(G)) {
-      const no = rows.filter((r) => r.a && r.o.carbsGH == null && list.includes(r.o.cls));
-      const choices = key === "endurance" ? ["45", "60", "70", "80", "90", "100", "110"] : ["70", "90", "100", "110", "120", "130", "150"];
-      if (no.length > 1) q.push({ id: `fuelall_${key}_${no.length}_${no[0].o.id}`, kind: "fuelall", ref: key, w: 120, text: `${no.length} sorties ${key === "endurance" ? "d'endurance" : "avec intensité"} (${no.map((r) => r.o.date.slice(8) + "/" + r.o.date.slice(5, 7)).join(", ")}) sans glucides renseignés : quel débit, en g par heure ? Corrigez ensuite les exceptions dans le tableau.`, choices });
-      else for (const r of no) q.push({ id: "fuel_" + r.o.id, kind: "fuel", ref: r.o.id, w: 90, text: `${fmt(r.o.start)}, sortie de ${(r.o.durMin / 60).toFixed(1).replace(".", ",")} h : combien de glucides par heure ?`, choices });
+    for (const r of rows) {
+      if (!r.a || r.o.carbsGH != null) continue;
+      const easy = ["courte", "longue"].includes(r.o.cls);
+      q.push({ id: "fuel_" + r.o.id, ts: r.o.start, kind: "fuel", ref: r.o.id, w: 120, text: `${fmt(r.o.start)}, sortie de ${(r.o.durMin / 60).toFixed(1).replace(".", ",")} h : combien de glucides par heure ?`, choices: easy ? ["45", "60", "70", "80", "90", "100", "110"] : ["70", "90", "100", "110", "120", "130", "150"] });
     }
     for (const r of rows) {
       for (const [lab, l, base] of [["au départ", r.a?.startLow, r.o.start], ["en régime", r.a?.regimeLow, r.o.start], ["après l'arrivée", r.a?.postLow, r.o.end]]) {
-        if (l && l.g < 65) q.push({ id: `low_${r.o.id}_${lab}`, kind: "low", w: 100, text: `${fmt(base + l.min * MIN)}, ${l.g} mg/dL ${lab} : qu'avez-vous ressenti ?`, choices: ["Rien", "Faim", "Coup de mou", "Tremblements ou sueurs"] });
+        if (l && l.g < 65) q.push({ id: `low_${r.o.id}_${lab}`, ts: base + l.min * MIN, kind: "low", w: 100, text: `${fmt(base + l.min * MIN)}, ${l.g} mg/dL ${lab} : qu'avez-vous ressenti ?`, choices: ["Rien", "Faim", "Coup de mou", "Tremblements ou sueurs"] });
       }
     }
-    for (const n of nights) if (n.below70 >= 15) q.push({ id: "night_" + n.date, kind: "night", w: 110, text: `Nuit du ${new Date(n.date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}, ${n.below70} % du temps sous 70 : qu'est-ce qui la distinguait ?`, choices: ["Dîner léger", "Alcool", "Dormi sur le capteur", "Réveil avec faim", "Rien de spécial"] });
-    for (const e of excursions) if (e.ctx !== "sortie" && !e.tag && !e.meal && e.amp >= 45) q.push({ id: e.id, kind: "event", w: 20 + Math.min(60, e.amp / 2), text: `${fmt(e.ts)}, montée de ${e.amp} mg/dL (${e.ctx}) : c'était quoi ?`, choices: EVENT_CHOICES });
-    const open = q.filter((x) => !seen[x.id]).sort((a, b) => b.w - a.w);
-    return { list: open.slice(0, limit), total: open.length };
+    for (const n of nights) if (n.below70 >= 15) q.push({ id: "night_" + n.date, ts: new Date(n.date + "T03:00:00").getTime(), kind: "night", w: 110, text: `Nuit du ${new Date(n.date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}, ${n.below70} % du temps sous 70 : qu'est-ce qui la distinguait ?`, choices: ["Dîner léger", "Alcool", "Dormi sur le capteur", "Réveil avec faim", "Rien de spécial"] });
+    for (const e of excursions) if (e.ctx !== "sortie" && (!e.tag || seen[e.id]) && !e.meal && e.amp >= 45) q.push({ id: e.id, ts: e.ts, kind: "event", w: 20 + Math.min(60, e.amp / 2), text: `${fmt(e.ts)}, montée de ${e.amp} mg/dL (${e.ctx}) : c'était quoi ?`, choices: EVENT_CHOICES });
+    // Au jour le jour : au-delà d'hier, le souvenir ne vaut plus une donnée. L'export garde toutes les questions.
+    const y = new Date(); y.setHours(0, 0, 0, 0); y.setDate(y.getDate() - 1);
+    const open = q.filter((x) => !seen[x.id] && x.ts >= y.getTime()).sort((a, b) => b.w - a.w);
+    return { list: open.slice(0, limit), total: open.length, all: [...q].sort((a, b) => a.ts - b.ts) };
   }
 
   /* ---------- 10. Repères hors vélo, sans pesée ---------- */
