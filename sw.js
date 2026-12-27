@@ -1,4 +1,4 @@
-const CACHE_NAME = 'glycolab30-v2.4.1';
+const CACHE_NAME = 'glycolab30-v2.4.2';
 const ASSETS = [
   './',
   './index.html',
