@@ -22,6 +22,8 @@ window.GlycoCurves = (function () {
     { id: "p4", name: "Banane", g: 25 }
   ];
 
+  const STRATEGY = [["courte", "Endurance courte"], ["longue", "Endurance longue"], ["tempo", "Tempo"], ["intense", "Intense"], ["max", "Effort max"]];
+
   /* ---------------- GRAPHIQUES ---------------- */
   function frame(W, H, pad, yMin, yMax, yTicks, xTicks, xOf) {
     const y = (g) => pad.t + (H - pad.t - pad.b) * (1 - (Math.max(yMin, Math.min(yMax, g)) - yMin) / (yMax - yMin));
@@ -171,16 +173,19 @@ window.GlycoCurves = (function () {
       const { o, a } = r;
       return `<tr class="${o.id === sel?.o.id ? "sel" : ""}">
         <td><button class="linklike" data-pick="${esc(o.id)}">${dm(o.date)} ${hm(o.start)}</button></td>
-        <td class="mono">${dur(o.durMin)} · ${o.kj || "—"} kJ</td>
+        <td class="mono">${dur(o.durMin)} · ${o.kj || "—"} kJ<div class="text-xs text-muted">${window.GlycoRide.CLASSES[o.cls].label}${o.hardMin ? `, ${o.hardMin} min dures` : ""}</div></td>
         <td><button class="linklike" data-gh="${esc(o.id)}">${o.carbsGH != null ? o.carbsGH + " g/h" : "à saisir"}</button>${o.fuelSource ? `<div class="text-xs text-muted">${esc(o.fuelSource)}</div>` : ""}</td>
+        <td><select data-gi="${esc(o.id)}" aria-label="Gêne digestive de 0 à 5">${["", 0, 1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${(v === "" ? !o.giKnown : o.giKnown && o.gi === v) ? "selected" : ""}>${v === "" ? "—" : v}</option>`).join("")}</select></td>
+        <td class="mono">${r.bal ? `${r.bal.left} g <span class="text-muted">sur ${r.bal.used}</span>` : "—"}</td>
         <td class="mono">${a.startPeak ? `${sg(a.startPeak.delta)} à ${a.startPeak.min} min` : "—"}</td>
         <td class="mono">${a.startLow?.g ?? "—"}</td>
         <td class="mono">${a.regimeMean ?? "—"} <span class="text-muted">CV ${a.regimeCV ?? "—"} %</span></td>
         <td class="mono">${sg(a.drift)}</td>
         <td class="mono">${a.postLow?.g ?? "—"}</td>
         <td class="mono">${r.night ? r.night.mean : "—"}</td>
+        <td class="mono">${r.next.hrv ?? "—"} / ${r.next.grip ?? "—"}</td>
         <td><select data-arm="${esc(o.id)}" aria-label="Bras du test">${opts(o.arm)}</select></td></tr>`;
-    }).join("") || `<tr><td colspan="10" class="text-muted">Aucune sortie couverte par le capteur.</td></tr>`;
+    }).join("") || `<tr><td colspan="13" class="text-muted">Aucune sortie couverte par le capteur.</td></tr>`;
     $("outingsTable").querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => select(b.dataset.pick)));
     $("outingsTable").querySelectorAll("[data-gh]").forEach((b) => b.addEventListener("click", () => {
       const v = prompt("Glucides pris pendant cette sortie, en g par heure :", rows.find((r) => r.o.id === b.dataset.gh)?.o.carbsGH ?? "");
@@ -189,7 +194,11 @@ window.GlycoCurves = (function () {
     }));
     $("outingsTable").querySelectorAll("[data-arm]").forEach((s) => s.addEventListener("change", () => {
       const ride = state.rides.find((r) => r.id === s.dataset.arm);
-      if (ride) { ride.testArm = s.value; api.save(); api.rerender(); }
+      if (ride) { ride.testArm = s.value; ride.notedAt = Date.now(); api.save(); api.rerender(); }
+    }));
+    $("outingsTable").querySelectorAll("[data-gi]").forEach((s) => s.addEventListener("change", () => {
+      const ride = state.rides.find((r) => r.id === s.dataset.gi);
+      if (ride) { ride.giScore = s.value === "" ? null : Number(s.value); ride.notedAt = Date.now(); api.save(); api.rerender(); }
     }));
 
     // Réponses par type
@@ -204,6 +213,7 @@ window.GlycoCurves = (function () {
     if (!ride) return;
     ride.carbsGH = Math.round(gh);
     ride.carbsSource = source;
+    ride.notedAt = Date.now();
     ride.totalCarbsG = Math.round((ride.carbsGH * (ride.elapsedMin || ride.durationMin)) / 60);
     api.save(); api.rerender();
   }
@@ -211,17 +221,18 @@ window.GlycoCurves = (function () {
   function answer(d, value) {
     state.answered = state.answered || {};
     state.answered[d.q] = value || "passé";
+    state.prefsAt = Date.now();
     if (d.kind === "event" && value) { state.eventTags = state.eventTags || {}; state.eventTags[d.q] = value; }
     if (d.kind === "fuel" && value) {
-      setGH(d.ref, { "0-30": 15, "30-60": 45, "60-80": 70, "80-90": 85, "> 90": 100 }[value], "déclaré");
+      setGH(d.ref, Number(value), "déclaré");
       return;
     }
     if (d.kind === "fuelall" && value) {
-      const gh = { "0-30": 15, "30-60": 45, "60-80": 70, "80-90": 85, "> 90": 100 }[value];
+      const gh = Number(value), list = d.ref === "intense" ? ["tempo", "intense"] : ["courte", "longue"];
       for (const r of window.GlycoRide.overview(state).rows) {
-        if (!r.a || r.o.carbsGH != null) continue;
+        if (!r.a || r.o.carbsGH != null || !list.includes(r.o.cls)) continue;
         const ride = state.rides.find((x) => x.id === r.o.id);
-        if (ride) { ride.carbsGH = gh; ride.carbsSource = "déclaré"; ride.totalCarbsG = Math.round((gh * r.o.durMin) / 60); }
+        if (ride) { ride.carbsGH = gh; ride.carbsSource = "déclaré"; ride.notedAt = Date.now(); ride.totalCarbsG = Math.round((gh * r.o.durMin) / 60); }
       }
     }
     api.save(); api.rerender();
@@ -241,6 +252,7 @@ window.GlycoCurves = (function () {
     $("styleQuestions").innerHTML = STYLE_Q.map((q) => `<div class="field"><label>${esc(q.label)}</label><div class="pill-group">${q.c.map((c) => `<button type="button" class="pill-btn ${st[q.id] === c ? "active" : ""}" data-style="${q.id}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div></div>`).join("");
     $("styleQuestions").querySelectorAll("[data-style]").forEach((b) => b.addEventListener("click", () => {
       state.style = { ...(state.style || {}), [b.dataset.style]: b.dataset.v };
+      state.prefsAt = Date.now();
       api.save(); api.rerender();
     }));
   }
@@ -262,7 +274,10 @@ window.GlycoCurves = (function () {
     const elapsed = live ? (now - live.start) / MIN : 0;
     const lastHour = carbs.filter((f) => f.ts > now - 60 * MIN).reduce((a, f) => a + f.g, 0);
     const since = carbs.length ? Math.round((now - carbs[0].ts) / MIN) : null;
-    const target = Number(state.liveTarget) || state.evo.params.gutCeilingGH || 85;
+    const S = window.GlycoFuel.strategyOf(state.strategy);
+    const target = Number(state.liveTarget) || S.longue;
+    $("fuelClasses").innerHTML = STRATEGY.map(([k, l]) => `<button type="button" class="pill-btn ${target === S[k] ? "active" : ""}" data-cls="${k}">${esc(l)} ${S[k]}</button>`).join("");
+    $("fuelClasses").querySelectorAll("[data-cls]").forEach((b) => b.addEventListener("click", () => { state.liveTarget = S[b.dataset.cls]; api.save(); renderFuel(); }));
     const due = live ? Math.round((target * elapsed) / 60) - total : null;
 
     $("fuelStatus").innerHTML = live
@@ -280,6 +295,7 @@ window.GlycoCurves = (function () {
     $("fuelLogList").innerHTML = log.length ? log.slice(0, 30).map((f) => `<div class="fuel-row"><span class="mono">${hm(f.ts)}</span><span>${esc(f.name)}</span><span class="mono">${f.g ? f.g + " g" : ""}</span><button class="btn-icon" data-del-fuel="${esc(f.id)}" aria-label="Supprimer">✕</button></div>`).join("") : "";
     $("fuelLogList").querySelectorAll("[data-del-fuel]").forEach((b) => b.addEventListener("click", () => {
       state.fuelLog = state.fuelLog.filter((f) => f.id !== b.dataset.delFuel);
+      state.fuelDeleted = [...(state.fuelDeleted || []), b.dataset.delFuel].slice(-500); // la liaison ne doit pas la faire revenir
       api.save(); api.rerender();
     }));
     $("productsEdit").value = prods.map((p) => `${p.name} = ${p.g}`).join("\n");
@@ -319,13 +335,36 @@ window.GlycoCurves = (function () {
         return m ? { id: "p" + (i + 1), name: m[1].trim().slice(0, 24), g: Math.round(Number(m[2].replace(",", "."))) } : null;
       }).filter(Boolean);
       if (!list.length) { api.toast("Une ligne par produit, par exemple : Barre de riz = 30", "amber"); return; }
-      state.products = list; api.save(); renderFuel(); api.toast("Boutons mis à jour.", "moss");
+      state.products = list; state.prefsAt = Date.now(); api.save(); renderFuel(); api.toast("Boutons mis à jour.", "moss");
     });
+  }
+
+  /* ---------------- DÉBITS PAR SÉANCE ---------------- */
+  function renderStrategy(el, onChange) {
+    const S = window.GlycoFuel.strategyOf(state.strategy);
+    if (el.contains(document.activeElement)) return;
+    el.innerHTML = STRATEGY.map(([k, l]) => `<div class="field"><label for="st-${k}">${esc(l)}</label><input type="number" id="st-${k}" data-st="${k}" min="0" max="150" step="5" value="${S[k]}" /></div>`).join("");
+    el.querySelectorAll("[data-st]").forEach((i) => i.addEventListener("change", () => {
+      state.strategy = { ...(state.strategy || {}), [i.dataset.st]: Math.max(0, Math.min(150, Number(i.value) || 0)) };
+      state.prefsAt = Date.now();
+      api.save(); onChange();
+    }));
+  }
+
+  function renderLadder(ov) {
+    const name = { endurance: "En endurance", intense: "Avec intensité" };
+    $("fuelLadder").innerHTML = `<article class="protocol-card">
+      <div class="flex-between"><h3>Échelle de débit</h3><span class="badge badge-neutral">g/h</span></div>
+      ${ov.ladder.map((l) => `<p class="text-sm mt-8"><b>${name[l.key]}.</b> ${l.valid ? `${l.valid} g/h acquis.` : "Aucun palier acquis."}${l.next ? ` Prochain palier : ${l.next} g/h, ${esc(window.GlycoRide.evidence(l.next))}.` : ""}</p>
+      <div class="ladder">${l.steps.map((s) => `<span class="${l.valid && s.gh <= l.valid ? "ok" : s.bad ? "bad" : s.gh === l.next ? "next" : ""}" title="${s.n} sortie(s), ${s.ok} confortable(s), ${s.bad} avec gêne">${s.gh}<i>${s.ok + s.bad ? `${s.ok}/${s.ok + s.bad}` : s.n ? "à noter" : ""}</i></span>`).join("")}</div>`).join("")}
+      <p class="text-xs text-muted">Un palier est acquis après 2 sorties d'au moins 75 min avec un ventre noté 0 ou 1 (tableau de l'onglet Courbes). Monter de 10 g/h à la fois. Cela mesure la tolérance, pas l'oxydation ni le gain de performance.</p>
+    </article>`;
   }
 
   /* ---------------- TESTS TERRAIN ---------------- */
   function renderTests() {
     const ov = window.GlycoRide.overview(state);
+    renderLadder(ov);
     $("fieldTests").innerHTML = ov.tests.map((t) => {
       const all = [...t.valuesA, ...t.valuesB];
       const lo = Math.min(...all), hi = Math.max(...all), pos = (v) => (hi === lo ? 50 : 6 + (88 * (v - lo)) / (hi - lo));
@@ -348,5 +387,5 @@ window.GlycoCurves = (function () {
   }
   const setState = (s) => { state = s; };
 
-  return { init, setState, renderCurves, renderFuel, renderTests, renderStyle, renderGuides };
+  return { init, setState, renderStrategy, renderCurves, renderFuel, renderTests, renderStyle, renderGuides };
 })();

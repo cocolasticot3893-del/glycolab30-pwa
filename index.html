@@ -403,7 +403,7 @@
             <div>
               <span class="section-index">02 // VÉLO, QUANTITÉS &amp; DIAGNOSTIC FLUX</span>
               <h2 class="section-title">Calculateur Anti-Fringale &amp; Multi-Capteurs</h2>
-              <p class="section-sub">Calibration exacte g/h + Osmolalité % + Sudation + Superposition CGM / Watts / TymeWear / CORE / DFA α1</p>
+              <p class="section-sub">Débit par type de séance + concentration des bidons + sudation + Superposition CGM / Watts / TymeWear / CORE / DFA α1</p>
             </div>
           </div>
 
@@ -412,6 +412,7 @@
               <span class="card-label">RAVITO EN DIRECT</span>
               <div class="flex-wrap"><label class="text-xs">Cible <input type="number" id="fuelTarget" min="0" max="150" step="5" class="mini-num" /> g/h</label><button class="btn btn-signal" id="fuelStartBtn">Je pars</button></div>
             </div>
+            <div class="pill-group mb-8" id="fuelClasses"></div>
             <div id="fuelStatus"></div>
             <div class="fuel-grid" id="fuelButtons"></div>
             <div id="fuelLogList"></div>
@@ -450,7 +451,8 @@
                     <select id="calcZone">
                       <option value="Z2" selected>Z2 Endurance (90–120 mg/dL)</option>
                       <option value="Tempo">Tempo / Sweet Spot (110–135)</option>
-                      <option value="SV2/PMA">SV2 / PMA Train High (130–170)</option>
+                      <option value="SV2/PMA">SV2 / PMA (130–170)</option>
+                      <option value="MAX">Autour d'un effort max, exploratoire</option>
                       <option value="Train Low">Train Low Z1/Z2 ciblé (85–105)</option>
                     </select>
                   </div>
@@ -462,6 +464,9 @@
                 </div>
               </div>
 
+              <details class="mt-12"><summary>Mes débits par type de séance (g/h)</summary>
+                <div class="late-grid mt-8" id="strategyInputs"></div>
+              </details>
               <div class="divider"></div>
               <div id="ridePlanOutput"></div>
             </div>
@@ -469,7 +474,7 @@
             <!-- Post-Ride Logger + Weigh-In Sweat Rate -->
             <div class="card span-7">
               <div class="card-head">
-                <span class="card-label">BILAN POST-SORTIE, OSMOLALITÉ &amp; PESÉE SUDATION <button class="help-btn" data-help="osmolality">?</button></span>
+                <span class="card-label">BILAN POST-SORTIE, CONCENTRATION &amp; PESÉE SUDATION <button class="help-btn" data-help="osmolality">?</button></span>
               </div>
               <form id="rideForm" class="form-grid">
                 <div class="form-row-3">
@@ -534,7 +539,7 @@
               <div class="card-head">
                 <span class="card-label">WORKBENCH MULTI-CAPTEURS (CGM × LAG × WATTS × TYMEWEAR × CORE × DFA α1) <button class="help-btn" data-help="multisensor">?</button></span>
                 <div class="flex-wrap">
-                  <select id="rideSelectWorkbench" style="padding:6px 10px;border:1.5px solid var(--border-strong);background:var(--surface);color:var(--ink);font-family:var(--font-mono);font-size:11.5px"></select>
+                  <select id="rideSelectWorkbench" style="max-width:100%;min-width:0;padding:6px 10px;border:1.5px solid var(--border-strong);background:var(--surface);color:var(--ink);font-family:var(--font-mono);font-size:11.5px"></select>
                   <button class="btn btn-sm btn-ai" id="aiAnalyzeRideBtn">✦ Diagnostiquer via Gemini</button>
                 </div>
               </div>
@@ -564,7 +569,7 @@
                 <table class="data-table" id="ridesHistoryTable">
                   <thead>
                     <tr>
-                      <th>Date</th><th>Sortie</th><th>Durée / kJ</th><th>Apport g/h</th><th>Osmolalité</th><th>GI</th><th>Diagnostic</th><th>Action</th>
+                      <th>Date</th><th>Sortie</th><th>Durée / kJ</th><th>Apport g/h</th><th>Concentration</th><th>GI</th><th>Diagnostic</th><th>Action</th>
                     </tr>
                   </thead>
                   <tbody></tbody>
@@ -602,7 +607,7 @@
             <div id="outingChart"></div>
             <div style="overflow-x:auto" class="mt-12">
               <table class="data-table" id="outingsTable">
-                <thead><tr><th>Départ</th><th>Sortie</th><th>Glucides</th><th>Pic de départ</th><th>Creux 0-45 min</th><th>Moyenne ensuite</th><th>Dérive</th><th>Creux après</th><th>Nuit suivante</th><th>Test</th></tr></thead>
+                <thead><tr><th>Départ</th><th>Sortie</th><th>Glucides</th><th>Ventre</th><th>Reste à recharger</th><th>Pic de départ</th><th>Creux 0-45 min</th><th>Moyenne ensuite</th><th>Dérive</th><th>Creux après</th><th>Nuit suivante</th><th>HRV / poigne J+1</th><th>Test</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -664,6 +669,7 @@
                 </div>
               </div>
 
+              <div id="fuelLadder"></div>
               <div id="fieldTests"></div>
             </div>
 
@@ -730,6 +736,8 @@
                 <div class="field"><label for="cfgJuggUrl">Serveur Juggluco</label><input type="text" id="cfgJuggUrl" placeholder="http://127.0.0.1:17580" /></div>
                 <div class="field"><label for="cfgJuggSecret">Secret (si activé)</label><input type="password" id="cfgJuggSecret" autocomplete="off" /></div>
               </div>
+              <label class="text-sm"><input type="checkbox" id="cfgAutoJugg" /> Lire Juggluco tout seul, à l'ouverture puis toutes les 5 min</label>
+              <div class="text-xs text-muted" id="juggAutoStatus"></div>
               <button class="btn btn-sm btn-primary mt-8 mb-12" id="laboJuggBtn">↻ Lire Juggluco maintenant</button>
               <p class="text-xs text-muted mb-12">À faire sur le téléphone du capteur : Juggluco, menu gauche, Settings, Exchange data, Web server activé. Chrome demandera l'accès aux applications de l'appareil. Sinon, importez l'export « Flux » :</p>
               <input type="file" id="cgmFileInput" accept=".csv,.tsv,.txt,.json" style="width:100%;margin-bottom:10px" />
@@ -813,6 +821,9 @@
                   <button class="btn btn-sm" id="gistPullBtn">↓ Pull Gist</button>
                 </div>
               </div>
+              <label class="text-sm mt-12" style="display:block"><input type="checkbox" id="cfgAutoLink" /> Liaison automatique téléphone ↔ PC : fusionne glycémie, prises et notes, sans rien écraser</label>
+              <p class="text-xs text-muted">À cocher sur les deux appareils, avec le même jeton et le même Gist ID. Un Gist « secret » n'est pas répertorié, mais il reste lisible par quiconque possède son adresse, et vos glycémies y seront. « Push » et « Pull » remplacent tout, la liaison fusionne.</p>
+              <div class="text-xs mono text-muted" id="linkStatus"></div>
             </div>
           </div>
         </section>

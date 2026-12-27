@@ -10,8 +10,12 @@ window.GlycoFuel = (function () {
     "Z1": 0.42,
     "Z2": 0.56,
     "Tempo": 0.68,
-    "SV2/PMA": 0.84
+    "SV2/PMA": 0.84,
+    "MAX": 0.86
   };
+
+  /* Débits visés par type de séance, en g/h ; réglables dans l'app */
+  const strategyOf = (s) => ({ courte: 70, longue: 90, tempo: 110, intense: 130, max: 150, ...(s || {}) });
 
   /* Compute exact on-bike fueling prescription based on duration, intensity/kJ, learned gut ceiling, and temp */
   function computeRidePlan({
@@ -20,6 +24,8 @@ window.GlycoFuel = (function () {
     zone = "Z2",
     weightKg = 70,
     gutCeilingGH = 95,
+    strategy = {},
+    validatedGH = null,
     tempC = 18,
     choCostFactor = 1.0,
     thermalGiLimitC = 38.5
@@ -32,30 +38,30 @@ window.GlycoFuel = (function () {
     const choOxidationGH = Math.round(((kjPerHr * choFraction) / 4) * choCostFactor);
     const totalChoOxidized = Math.round(choOxidationGH * hours);
 
-    // Target exogenous g/h depending on zone, duration & learned gut ceiling
-    let targetGH = 0;
-    if (zone === "Train Low") {
-      targetGH = durationMin > 105 ? 25 : 0;
-    } else if (durationMin <= 75) {
-      targetGH = zone === "SV2/PMA" ? 45 : 30;
-    } else if (durationMin <= 150) {
-      targetGH = Math.min(gutCeilingGH, Math.max(60, Math.round(choOxidationGH * 0.62)));
-    } else {
-      // Long ride (> 2h30): protect hepatic glycogen (80-100g stock)
-      targetGH = Math.min(gutCeilingGH, Math.max(75, Math.round(choOxidationGH * 0.72)));
-    }
+    // Débit visé : choisi par type de séance (réglable), plus élevé quand l'intensité ou la durée montent
+    const S = strategyOf(strategy);
+    let targetGH;
+    if (zone === "Train Low") targetGH = durationMin > 105 ? 25 : 0;
+    else if (zone === "MAX") targetGH = S.max;
+    else if (zone === "SV2/PMA") targetGH = durationMin < 60 ? 60 : S.intense;
+    else if (zone === "Tempo") targetGH = durationMin < 60 ? 45 : S.tempo;
+    else targetGH = durationMin < 60 ? 30 : (durationMin < 150 ? S.courte : S.longue);
+    const stepNote = targetGH > Math.max(90, validatedGH || 0) + 10
+      ? `Palier pas encore validé (${validatedGH ? validatedGH + " g/h acquis" : "aucun palier noté"}) : à essayer sur une sortie où un inconfort ne coûte rien.`
+      : null;
 
     // Heat adjustment: if ambient > 26°C, cap slightly & increase water to keep osmolality <= 9.5%
     let heatNote = null;
     if (tempC >= 26 && targetGH > 85) {
-      targetGH = Math.min(targetGH, Math.max(80, gutCeilingGH - 10));
+      targetGH = Math.min(targetGH, Math.max(80, (validatedGH || gutCeilingGH) - 10));
       heatNote = `Chaleur (${tempC}°C) : débit plafonné à ${targetGH} g/h + dilution renforcée (seuil thermique GI ~${thermalGiLimitC}°C).`;
     }
 
     // Water & Osmolality (% g/100mL)
     const baseWaterMlH = tempC >= 26 ? 950 : (tempC >= 20 ? 820 : 680);
-    // Ensure osmolality stays <= 10.5% whenever possible
-    const recommendedWaterMlH = Math.max(baseWaterMlH, Math.ceil((targetGH / 0.10) / 50) * 50);
+    // Bidons à 10 g/100 mL au plus ; 12 au-delà de 100 g/h, sinon le volume à boire devient irréaliste
+    const maxConc = targetGH > 100 ? 0.12 : 0.10;
+    const recommendedWaterMlH = Math.max(baseWaterMlH, Math.ceil((targetGH / maxConc) / 50) * 50);
     const osmolalityPct = recommendedWaterMlH > 0 ? +((targetGH / recommendedWaterMlH) * 100).toFixed(1) : 0;
 
     const totalExogenousG = Math.round(targetGH * hours);
@@ -71,7 +77,7 @@ window.GlycoFuel = (function () {
 
     // Practical bottles & gels breakdown (750mL bottle at ~60-75g + 30g gels)
     const bottlesCount = Math.max(1, Math.round((recommendedWaterMlH * hours) / 750));
-    const gPerBottle = Math.min(75, Math.round((totalExogenousG * 0.72) / bottlesCount));
+    const gPerBottle = Math.min(targetGH > 100 ? 90 : 75, Math.round((totalExogenousG * 0.72) / bottlesCount));
     const remainingForGels = Math.max(0, totalExogenousG - gPerBottle * bottlesCount);
     const gels30g = Math.round(remainingForGels / 30);
 
@@ -83,6 +89,7 @@ window.GlycoFuel = (function () {
       choOxidationGH,
       totalChoOxidized,
       targetGH,
+      stepNote,
       totalExogenousG,
       netEndogenousDrawG,
       hepaticRemainingPct,
@@ -275,6 +282,7 @@ window.GlycoFuel = (function () {
   }
 
   return {
+    strategyOf,
     computeRidePlan,
     computeOsmolalityAndSweat,
     computeDailyBudgetAndTank,

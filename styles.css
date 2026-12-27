@@ -1274,3 +1274,12 @@ summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink
 @media (max-width: 480px) { .day-pill { display: none; } }
 #outingsTable td.mono { white-space: nowrap; }
 @media (max-width: 959px) { .chart-wrap .chart-svg { min-width: 620px; } }
+
+.ladder { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; margin: 6px 0 10px; }
+.ladder span { padding: 6px 0; text-align: center; font: 600 13px var(--font-mono); border: 1.5px solid var(--border); background: var(--surface); }
+.ladder i { display: block; min-height: 13px; font: 400 9px var(--font-mono); color: var(--ink-muted); }
+.ladder .ok { background: var(--moss-soft); border-color: var(--moss); }
+.ladder .bad { border-color: var(--signal); }
+.ladder .next { border-style: dashed; border-color: var(--ink); }
+.card select { max-width: 100%; }
+.card-head > .flex-wrap { min-width: 0; max-width: 100%; }

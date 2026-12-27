@@ -315,6 +315,8 @@ window.GlycoAPIs = (function () {
         elapsedMin: +elapsedMin.toFixed(1),
         manual,
         icuCarbsG: a.carbs_ingested ?? null,
+        carbsUsed: a.carbs_used ?? null,
+        ftp: a.icu_ftp ?? null,
         name: a.name || "Sortie Intervals.icu",
         durationMin: durMin,
         kj,
@@ -354,7 +356,10 @@ window.GlycoAPIs = (function () {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(url, { signal: ctl.signal, cache: "no-store" });
+      // Chrome 142+ : déclare la cible locale, sinon la page https ne peut pas lire une adresse http
+      const host = new URL(base).hostname;
+      const space = /^(localhost|127\.|\[?::1)/.test(host) ? "loopback" : "local";
+      const res = await fetch(url, { signal: ctl.signal, cache: "no-store", targetAddressSpace: space });
       if (res.status === 403) throw new Error("Juggluco refuse l'accès : vérifiez le secret.");
       if (!res.ok) throw new Error(`Juggluco a répondu HTTP ${res.status}.`);
       return await res.text();
@@ -407,6 +412,28 @@ window.GlycoAPIs = (function () {
     const file = data.files?.["glycolab30-state.json"];
     if (!file || !file.content) throw new Error("Fichier glycolab30-state.json absent du Gist.");
     return JSON.parse(file.content);
+  }
+
+  /* ---------------- 2 bis. LIAISON AUTOMATIQUE TÉLÉPHONE ↔ PC ----------------
+     Un second fichier du même Gist, fusionné et jamais écrasé : mesures, prises, réponses, notes de sortie. */
+  const LINK_FILE = "glycolab-liaison.json";
+  const ghHeaders = (token) => ({ "Authorization": `Bearer ${token.trim()}`, "Accept": "application/vnd.github+json", "Content-Type": "application/json" });
+  async function linkPull(token, gistId) {
+    const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId.trim())}`, { headers: ghHeaders(token), cache: "no-store" });
+    if (!res.ok) throw new Error(`Liaison : GitHub HTTP ${res.status}`);
+    const file = (await res.json()).files?.[LINK_FILE];
+    if (!file) return null;
+    // Au-delà de 1 Mo, l'API tronque le contenu : lire l'adresse brute
+    const text = file.truncated ? await (await fetch(file.raw_url, { cache: "no-store" })).text() : file.content;
+    return JSON.parse(text);
+  }
+  async function linkPush(token, gistId, payload) {
+    const res = await fetch(gistId ? `https://api.github.com/gists/${encodeURIComponent(gistId.trim())}` : "https://api.github.com/gists", {
+      method: gistId ? "PATCH" : "POST", headers: ghHeaders(token),
+      body: JSON.stringify({ ...(gistId ? {} : { description: "GlycoLab : liaison téléphone et PC", public: false }), files: { [LINK_FILE]: { content: JSON.stringify(payload) } } })
+    });
+    if (!res.ok) throw new Error(`Liaison : GitHub HTTP ${res.status}`);
+    return (await res.json()).id;
   }
 
   /* ---------------- 3. GEMINI API COACH & MEAL ESTIMATOR ---------------- */
@@ -596,7 +623,8 @@ Règles strictes :
 - Distingue toujours le mode Repos/Stabilité du mode Effort/Flux (hyperglycémie fonctionnelle normale en SV2/PMA).
 - Les repas hors vélo ne sont pas pesés : donne des repères en portions, jamais un total en grammes.
 - Distingue ce qui est mesuré, supposé et inconnu ; un capteur CGM est moins précis à l'effort et sous 70 mg/dL.
-- Prends en compte l'osmolalité bidons, les FODMAPs J-1 et le lien digestion GI -> HRV/Handgrip.
+- Stratégie de l'athlète : débit bas en endurance courte, plus élevé quand la durée ou l'intensité montent (jusqu'à 130-150 g/h, à valider palier par palier) ; au-delà de 120 g/h, dis que le bénéfice n'est pas démontré.
+- Prends en compte la concentration des bidons, les FODMAPs J-1 et le lien digestion GI -> HRV/Handgrip.
 Voici les données réelles actuelles de l'athlète (JSON) :
 ${JSON.stringify(telemetryContext, null, 2)}
 
@@ -640,6 +668,8 @@ Description utilisateur : ${textDescription || "(voir photo jointe)"}`;
     icuPushDailyWellness,
     icuSyncAll,
     jugglucoFetch,
+    linkPull,
+    linkPush,
     gistPush,
     gistPull,
     askGeminiCoach,

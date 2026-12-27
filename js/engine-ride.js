@@ -30,6 +30,58 @@ window.GlycoRide = (function () {
     return r.elapsedMin || r.durationMin || 60;
   }
 
+  /* Type de séance : le débit visé en dépend.
+     « intense » = au moins 8 min cumulées à 90 % de la FTP ou plus ; l'intensité moyenne, seule, rate les intervalles. */
+  const CLASSES = {
+    courte: { label: "Endurance courte", gh: 70 },
+    longue: { label: "Endurance longue", gh: 90 },
+    tempo: { label: "Tempo", gh: 110 },
+    intense: { label: "Intense", gh: 130 }
+  };
+  function effortClass(parts, durMin) {
+    let hard = 0, tempo = 0, seen = false;
+    for (const r of parts) {
+      const s = r.stream || [], ftp = r.ftp || 0;
+      if (!ftp || s.length < 5) continue;
+      seen = true;
+      const step = (s[1].ts - s[0].ts) / MIN || 1;
+      for (const p of s) { if (p.watts >= 0.9 * ftp) hard += step; else if (p.watts >= 0.76 * ftp) tempo += step; }
+    }
+    const z = parts.map((r) => r.zone);
+    const cls = (seen ? hard >= 8 : z.includes("SV2/PMA")) ? "intense" : (seen ? hard + tempo >= 30 : z.includes("Tempo")) ? "tempo" : durMin >= 150 ? "longue" : "courte";
+    return { cls, hardMin: seen ? Math.round(hard) : null };
+  }
+  const targetFor = (state, cls) => Number((state.strategy || {})[cls]) || CLASSES[cls].gh;
+
+  /* ---------- Échelle de débit : 2 sorties confortables d'au moins 75 min valident un palier ---------- */
+  const STEPS = [70, 80, 90, 100, 110, 120, 130, 140, 150];
+  function evidence(gh) {
+    if (gh <= 90) return "recommandé au-delà de 2 h 30";
+    if (gh <= 120) return "étayé par des essais contrôlés";
+    return "pratique de terrain, bénéfice non démontré";
+  }
+  function fuelLadder(rows) {
+    const grp = { endurance: ["courte", "longue"], intense: ["tempo", "intense"] };
+    return Object.entries(grp).map(([key, list]) => {
+      const mine = rows.filter((x) => list.includes(x.o.cls) && x.o.carbsGH != null && x.o.durMin >= 75);
+      const steps = STEPS.map((gh) => {
+        const at = mine.filter((x) => Math.abs(x.o.carbsGH - gh) <= 5);
+        const known = at.filter((x) => x.o.giKnown);
+        return { gh, n: at.length, ok: known.filter((x) => x.o.gi <= 1 && !x.o.discomfort).length, bad: known.filter((x) => x.o.gi >= 2 || x.o.discomfort).length, evidence: evidence(gh) };
+      });
+      const valid = Math.max(0, ...steps.filter((s) => s.ok >= 2 && s.ok > s.bad).map((s) => s.gh));
+      return { key, steps, valid: valid || null, next: STEPS.find((g) => g > valid && g >= 90) || null };
+    });
+  }
+
+  /* ---------- Bilan glucidique d'une sortie ----------
+     Consommation : estimation d'Intervals.icu d'après la puissance, pas une mesure. */
+  function carbBalance(o) {
+    if (!o.carbsUsed || o.carbsGH == null) return null;
+    const taken = Math.round((o.carbsGH * o.durMin) / 60), left = Math.max(0, Math.round(o.carbsUsed - taken));
+    return { used: Math.round(o.carbsUsed), taken, left, fists: Math.round(left / 40) };
+  }
+
   function buildOutings(state) {
     const rides = [...(state.rides || [])].sort((a, b) => rideStart(a) - rideStart(b));
     const groups = [];
@@ -62,6 +114,10 @@ window.GlycoRide = (function () {
         estimatedStart: g.parts.some((r) => r.manual),
         maxCore: cores.length ? Math.max(...cores) : null,
         gi: Math.max(0, ...g.parts.map((r) => r.giScore || 0)),
+        ...effortClass(g.parts, durMin),
+        carbsUsed: g.parts.reduce((a, r) => a + (r.carbsUsed || 0), 0) || null,
+        discomfort: log.some((f) => f.ts >= g.start && f.ts <= g.end + 60 * MIN && f.name === "Ventre gêné"),
+        giKnown: g.parts.some((r) => r.giScore != null),
         carbsGH: gh, fuelSource, intakes: taken,
         arm: main.testArm || ""
       };
@@ -336,8 +392,8 @@ window.GlycoRide = (function () {
       out.push(finish({
         id: "tenue", test: "S4", title: "Glycémie tenue jusqu'à la fin des sorties longues",
         fact: `${hit.length} sorties de 3 h ou plus sur ${lg.length} finissent sans baisse de plus de 15 mg/dL ni passage sous 70 ; dérive médiane ${r0(median(lg.map((r) => r.a.drift)))} mg/dL${fuel.length ? `, pour ${r0(median(fuel))} g/h ${lg.some((r) => r.o.fuelSource === "journal") ? "notés" : "déclarés"}` : ""}.`,
-        unknown: "Une glycémie stable ne mesure pas le glycogène musculaire, et rien ne dit qu'un débit plus bas ne suffirait pas à cette intensité.",
-        action: "Comparer 60 et 90 g/h sur deux sorties longues semblables, en notant RPE et digestion.",
+        unknown: "Une glycémie stable ne mesure ni le glycogène ni la récupération. Dans un essai à 60 contre 100 g/h, elle restait stable aux deux débits alors que la puissance finale différait.",
+        action: "Juger le débit sur ce que le capteur ne voit pas : ventre, faim après la sortie, HRV et handgrip du lendemain. Comparer 90 et 110 g/h.",
         stat: betaSummary(hit.length, lg.length), statLabel: "de tenir encore à la prochaine sortie longue",
         idx: { validité: val(lg, 75), potentiel: 45, jouabilité: 80, sécurité: 80 }
       }));
@@ -392,8 +448,8 @@ window.GlycoRide = (function () {
   const TESTS = [
     { id: "S1", title: "Démarrage : débit immédiat ou progressif", metric: "Pic de départ", unit: "mg/dL", better: "bas", threshold: 25,
       get: (r) => r.a.startPeak?.delta,
-      A: "Habitude : débit cible dès les premières minutes.",
-      B: "Eau ou 15-20 g sur les 20 premières minutes, puis débit cible atteint vers 40 min. Même total sur la sortie.",
+      A: "Habitude : boisson, et crème de riz s'il y en a, dès les premières minutes.",
+      B: "Eau ou 15-20 g sur les 20 premières minutes, puis débit cible atteint vers 40 min. Crème de riz en 4 ou 5 prises, jamais en même temps que la boisson. Même total.",
       keep: "Même dernier repas, même heure, première heure en endurance." },
     { id: "S2", title: "Fractionnement : grosses ou petites prises", metric: "Amplitude des vagues", unit: "mg/dL", better: "bas", threshold: 12,
       get: (r) => (r.a.waves ? r.a.waveAmp : 0),
@@ -405,16 +461,21 @@ window.GlycoRide = (function () {
       A: "Dernier glucide (café sucré, fruit) 30 à 90 min avant.",
       B: "Rien entre 2 h avant et 10 min avant ; 20 g au moment de partir.",
       keep: "Même petit-déjeuner, 45 premières minutes en endurance." },
-    { id: "S4", title: "Débit horaire : 60 ou 90 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", threshold: 12,
+    { id: "S4", title: "Endurance longue : 90 ou 110 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", threshold: 12,
       get: (r) => r.a.drift,
-      A: "60 g/h, prises régulières.",
-      B: "90 g/h, prises régulières, glucose et fructose.",
-      keep: "Sortie de 3 h 30 ou plus, même puissance. Noter RPE et digestion : ce sont eux qui départagent si la glycémie tient dans les deux cas." },
+      A: "90 g/h, glucose et fructose à 1:0,8.",
+      B: "110 g/h, même recette, eau ajustée à 1 L par heure environ.",
+      keep: "Sortie de 3 h 30 ou plus, même puissance. Le vrai juge est ailleurs : ventre, faim au retour, HRV et handgrip du lendemain (tableau Courbes)." },
     { id: "S5", title: "Dîner après une grosse sortie", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "haut", threshold: 6,
       get: (r) => r.night?.mean,
       A: "Dîner libre, selon la faim.",
       B: "Une grosse portion de féculents en plus, étalée si besoin, et une collation avant le coucher.",
-      keep: "Sortie de plus de 2 400 kJ. Éviter de dormir sur le bras du capteur." }
+      keep: "Sortie de plus de 2 400 kJ. Éviter de dormir sur le bras du capteur." },
+    { id: "S6", title: "Recette à haut débit : boisson ou hydrogel", metric: "Gêne digestive (0 à 5)", unit: "pt", better: "bas", threshold: 1,
+      get: (r) => (r.o.giKnown ? r.o.gi : null),
+      A: "Boisson 1:0,8 classique.",
+      B: "Hydrogel maison 1:0,8, eau peu calcaire, préparé la veille.",
+      keep: "Même débit (110 g/h ou plus), même volume d'eau, au moins 2 h 30. Noter le ventre après chaque sortie." }
   ];
 
   function testResults(rows) {
@@ -444,9 +505,13 @@ window.GlycoRide = (function () {
     const seen = state.answered || {};
     const fmt = (ts) => new Date(ts).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const q = [];
-    const noFuel = rows.filter((r) => r.a && r.o.carbsGH == null);
-    if (noFuel.length > 1) q.push({ id: "fuelall_" + noFuel.length + "_" + noFuel[0].o.id, kind: "fuelall", w: 120, text: `${noFuel.length} sorties sans glucides renseignés : quel débit preniez-vous d'habitude, en g par heure ?`, choices: ["0-30", "30-60", "60-80", "80-90", "> 90"] });
-    else for (const r of noFuel) q.push({ id: "fuel_" + r.o.id, kind: "fuel", ref: r.o.id, w: 90, text: `${fmt(r.o.start)}, sortie de ${(r.o.durMin / 60).toFixed(1).replace(".", ",")} h : combien de glucides par heure ?`, choices: ["0-30", "30-60", "60-80", "80-90", "> 90"] });
+    const G = { endurance: ["courte", "longue"], intense: ["tempo", "intense"] };
+    for (const [key, list] of Object.entries(G)) {
+      const no = rows.filter((r) => r.a && r.o.carbsGH == null && list.includes(r.o.cls));
+      const choices = key === "endurance" ? ["45", "60", "70", "80", "90", "100", "110"] : ["70", "90", "100", "110", "120", "130", "150"];
+      if (no.length > 1) q.push({ id: `fuelall_${key}_${no.length}_${no[0].o.id}`, kind: "fuelall", ref: key, w: 120, text: `${no.length} sorties ${key === "endurance" ? "d'endurance" : "avec intensité"} (${no.map((r) => r.o.date.slice(8) + "/" + r.o.date.slice(5, 7)).join(", ")}) sans glucides renseignés : quel débit, en g par heure ? Corrigez ensuite les exceptions dans le tableau.`, choices });
+      else for (const r of no) q.push({ id: "fuel_" + r.o.id, kind: "fuel", ref: r.o.id, w: 90, text: `${fmt(r.o.start)}, sortie de ${(r.o.durMin / 60).toFixed(1).replace(".", ",")} h : combien de glucides par heure ?`, choices });
+    }
     for (const r of rows) {
       for (const [lab, l, base] of [["au départ", r.a?.startLow, r.o.start], ["en régime", r.a?.regimeLow, r.o.start], ["après l'arrivée", r.a?.postLow, r.o.end]]) {
         if (l && l.g < 65) q.push({ id: `low_${r.o.id}_${lab}`, kind: "low", w: 100, text: `${fmt(base + l.min * MIN)}, ${l.g} mg/dL ${lab} : qu'avez-vous ressenti ?`, choices: ["Rien", "Faim", "Coup de mou", "Tremblements ou sueurs"] });
@@ -468,6 +533,11 @@ window.GlycoRide = (function () {
     const night = nights.find((n) => n.date === dateKey);
     const g = [];
     if (night && night.below70 >= 15) g.push({ t: "Nuit basse", d: "Petit-déjeuner glucidique complet et première heure de vélo en endurance. Si le capteur affiche encore moins de 70, contrôle au doigt avant de partir." });
+    const bal = today.map((r) => r.bal).filter(Boolean);
+    if (bal.length) {
+      const left = bal.reduce((a, b) => a + b.left, 0), used = bal.reduce((a, b) => a + b.used, 0), taken = bal.reduce((a, b) => a + b.taken, 0);
+      g.push({ t: "À recharger", d: left < 40 ? `Environ ${used} g consommés, ${taken} g pris en roulant : presque rien à rattraper, mangez comme un jour normal.` : `Environ ${used} g consommés, ${taken} g pris en roulant. Reste ${left} g, soit ${Math.round(left / 40)} poings de féculents en plus, à étaler jusqu'à demain midi.` });
+    }
     if (kj >= 2400) g.push({ t: "Grosse journée", d: `Ce soir, 3 poings de féculents cuits au lieu de 2${core >= 39 ? " (sortie chaude : la nuit la plus basse a suivi ce profil)" : ""}, et une collation glucidique si le coucher est à plus de 3 h du dîner.` });
     else if (kj >= 1000) g.push({ t: "Journée moyenne", d: "2 poings de féculents par repas principal, une collation dans l'heure qui suit la sortie." });
     else g.push({ t: "Si vous ne roulez pas", d: "2 poings de féculents aux repas principaux, selon la faim : la recharge après un gros bloc se fait aussi ces jours-là. Fruits entiers plutôt que sirop." });
@@ -487,13 +557,16 @@ window.GlycoRide = (function () {
     const nights = buildNights(state.cgmPoints, outings);
     const rows = outings.map((o) => {
       const a = analyzeOuting(o, state.cgmPoints);
-      return { o, a, night: a ? nights.find((n) => n.date === a.nightKey) || null : null };
+      const nd = new Date(o.date + "T12:00:00"); nd.setDate(nd.getDate() + 1);
+      const w = (state.wellness || {})[C().toDateKey(nd.getTime())] || {};
+      const next = { hrv: w.hrv ?? null, grip: w.handgripG && w.handgripD ? +((w.handgripG + w.handgripD) / 2).toFixed(1) : null };
+      return { o, a, bal: carbBalance(o), next, night: a ? nights.find((n) => n.date === a.nightKey) || null : null };
     });
     const excursions = findExcursions(state.cgmPoints, outings, state);
-    const val = { outings, rows, nights, excursions, tags: tagStats(excursions), findings: buildFindings(rows, nights, restControl(state.cgmPoints, outings)), tests: testResults(rows), questions: buildQuestions(rows, excursions, nights, state) };
+    const val = { outings, rows, nights, excursions, tags: tagStats(excursions), findings: buildFindings(rows, nights, restControl(state.cgmPoints, outings)), tests: testResults(rows), ladder: fuelLadder(rows), questions: buildQuestions(rows, excursions, nights, state) };
     memo = { key, val };
     return val;
   }
 
-  return { overview, buildOutings, analyzeOuting, analyzeNight, buildNights, findPeaks, findExcursions, betaSummary, restControl, buildFindings, testResults, buildQuestions, offBikeGuides, TESTS, median, rideStart, rideElapsed };
+  return { overview, buildOutings, analyzeOuting, analyzeNight, buildNights, findPeaks, findExcursions, betaSummary, restControl, buildFindings, testResults, buildQuestions, offBikeGuides, fuelLadder, carbBalance, targetFor, evidence, CLASSES, TESTS, median, rideStart, rideElapsed };
 })();

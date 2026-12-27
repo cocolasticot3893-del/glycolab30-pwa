@@ -49,7 +49,7 @@ window.GlycoEvo = (function () {
       avg2: Math.round(avg2),
       slopeLastHr: Math.round(slopeLastHr),
       reason: isStasis
-        ? `Stase gastrique probable : ${ride.carbsGH} g/h ingérés (osmolalité ${ride.osmolalityPct || "?"}%${hotCore ? `, T_core ${ride.maxCoreTemp}°C` : ""}) mais glycémie en chute (${Math.round(minEnd)} mg/dL). Ne pas empiler de gels : diluer sous 9,5 % + eau pure.`
+        ? `Stase gastrique probable : ${ride.carbsGH} g/h ingérés (concentration ${ride.osmolalityPct || "?"}%${hotCore ? `, T_core ${ride.maxCoreTemp}°C` : ""}) mais glycémie en chute (${Math.round(minEnd)} mg/dL). Ne pas empiler de gels : diluer sous 9,5 % + eau pure.`
         : isUnderfueled
           ? `Sous-alimentation nette : ${ride.carbsGH} g/h insuffisants sur ${Math.round(ride.durationMin / 60 * 10) / 10}h → chute à ${Math.round(minEnd)} mg/dL. Passer à +15–20 g/h (ratio 1:0,8).`
           : null
@@ -263,8 +263,8 @@ window.GlycoEvo = (function () {
     const cleanHighRides = state.rides.filter(
       (r) => (r.durationMin || 0) >= 150 && (r.carbsGH || 0) >= curCeiling - 10 && r.giScore != null && r.giScore <= 1 && !r.bonk && r.carbsSource !== "déclaré"
     );
-    if (cleanHighRides.length >= 2 && curCeiling < 115) {
-      const nextCeiling = Math.min(120, curCeiling + 10);
+    if (cleanHighRides.length >= 2 && curCeiling < 150) {
+      const nextCeiling = Math.min(150, curCeiling + 10);
       const id = `evo_gut_up_${nextCeiling}`;
       if (!dismissed.has(id) && !accepted.has(id)) {
         proposals.push({
@@ -274,7 +274,7 @@ window.GlycoEvo = (function () {
           title: `Monter votre plafond digestif vélo de ${curCeiling} → ${nextCeiling} g/h`,
           evidence: `${cleanHighRides.length} sorties longues validées à ~${curCeiling} g/h avec Score GI ≤ 1 et zéro fringale.`,
           patch: { gutCeilingGH: nextCeiling },
-          ruleText: `Plafond digestif validé à ${nextCeiling} g/h (ratio 1:0,8, micro-dosing 15 min, concentration ≤ 10 %).`
+          ruleText: `Plafond digestif validé à ${nextCeiling} g/h (ratio 1:0,8, micro-dosing 15 min).${nextCeiling > 120 ? " Au-delà de 120 g/h, le bénéfice n'est pas démontré." : ""}`
         });
       }
     }
@@ -296,7 +296,7 @@ window.GlycoEvo = (function () {
           tone: "signal",
           title: hotStasis
             ? `Verrouiller un seuil thermique GI à ${(hotStasis.maxCoreTemp - 0.2).toFixed(1)} °C`
-            : `Plafonner l'osmolalité des bidons à 9,5 % max`,
+            : `Plafonner la concentration des bidons à 9,5 % max`,
           evidence: `${stasisRides.length} épisode(s) de stase gastrique détecté(s) (${stasisRides[0].carbsGH} g/h à ${stasisRides[0].osmolalityPct}%${hotStasis ? `, T_core ${hotStasis.maxCoreTemp}°C` : ""}).`,
           patch: {
             gutCeilingGH: safeCap,
@@ -398,7 +398,7 @@ window.GlycoEvo = (function () {
       ...((state.evo.rules || []).length ? state.evo.rules.map((r, i) => `${i + 1}. **[${r.loop}]** ${r.text}`) : ["- Aucune règle validée encore."]),
       ``,
       `---`,
-      `*Utilisable toute la saison sans capteur CGM : gardez votre calculateur de bidons/osmolalité, vos repas validés et vos règles J-1 FODMAPs.*`
+      `*Utilisable toute la saison sans capteur CGM : gardez votre calculateur de bidons, vos repas validés et vos règles J-1 FODMAPs.*`
     ];
     return lines.join("\n");
   }

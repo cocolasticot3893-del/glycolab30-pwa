@@ -56,9 +56,10 @@ window.GlycoHelp = {
       `
     },
     osmolality: {
-      title: "Concentration des Bidons (Osmolalité %) & Sudation",
+      title: "Concentration des bidons (g/100 mL) et sudation",
       summary: "Le premier coupable caché des problèmes digestifs à l'effort.",
       body: `
+        <p>Ce pourcentage est une masse de glucides par volume, pas une osmolalité : à concentration égale, une maltodextrine est bien moins osmotique que du glucose.</p>
         <p>La concentration se calcule simplement : <code>(Glucides g/h ÷ Eau totale mL/h) × 100</code> (en incluant les gels si non compensés par de l'eau pure).</p>
         <ul>
           <li><strong>6 à 9 % (Isotonique / optimal) :</strong> vidange gastrique rapide, risque GI minimal.</li>
@@ -110,7 +111,7 @@ window.GlycoHelp = {
         <p>GlycoLab ne reste jamais figé sur des moyennes théoriques. À mesure que vous importez vos courbes CGM et notez vos repas/sorties, 4 boucles tournent en continu :</p>
         <ul>
           <li><strong>Boucle 1 :</strong> Recalibre votre vraie GNB personnelle et votre seuil individuel de fringale.</li>
-          <li><strong>Boucle 2 :</strong> Ajuste votre plafond digestif vélo <code>G_gut</code> (+10 g/h si GI ≤ 1 et stable ; verrouillage + conseil osmolalité si GI ≥ 2 ou stase) et votre seuil thermique GI.</li>
+          <li><strong>Boucle 2 :</strong> Ajuste votre plafond digestif vélo <code>G_gut</code> (+10 g/h si GI ≤ 1 et stable ; verrouillage + conseil de concentration si GI ≥ 2 ou stase) et votre seuil thermique GI.</li>
           <li><strong>Boucle 3 :</strong> Classe empiriquement vos repas habituels en <em>Validé</em>, <em>Conditionnel</em> ou <em>Déclencheur</em>.</li>
           <li><strong>Boucle 4 :</strong> Vous soumet des <strong>Propositions d'Évolution</strong> chiffrées (à accepter ou ignorer) et génère votre <strong>Passeport Métabolique J30</strong> pour toute la saison.</li>
         </ul>

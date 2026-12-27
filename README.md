@@ -9,7 +9,7 @@ Application PWA dual-device (**Pixel 7** rapide au pouce ↔ **PC** workbench an
 - **Questions** : l'application demande ce que la courbe ne dit pas (origine d'un pic, ressenti d'un creux). Rien à peser.
 - **Tests terrain S1 à S5** : A/B à un seul paramètre, conclusion à partir de 3 sorties par bras.
 - **Cinq indices** par piste (validité, potentiel, jouabilité, sécurité, solidité) et probabilité de répétition.
-- **Juggluco** : lecture directe de `http://127.0.0.1:17580/x/stream` sur le téléphone, ou import de l'export « Flux ».
+- **Juggluco** : lecture automatique de `http://127.0.0.1:17580/x/stream` sur le téléphone (à l'ouverture puis toutes les 5 min, une fois la première lecture manuelle acceptée), ou import de l'export « Flux ».
 - **Hors vélo non pesé** par défaut : repères en portions. Réservoir de glycogène et EA réapparaissent en cochant « Je pèse mes repas » dans Labo.
 
 Tests : `node --test tests/engine.test.mjs`. Données stockées sous `glycolab_state_v2` ; l'ancienne clé v1 est lue une fois et laissée intacte.
@@ -27,7 +27,7 @@ Tests : `node --test tests/engine.test.mjs`. Données stockées sous `glycolab_s
   6. Disponibilité Énergétique **EA 7 jours** (kcal/kg FFM) + suivi **Protéines/Leucine** (sans viande).
 - **Système Évolutif en Boucle Fermée** : 4 boucles d'auto-calibration transparentes (GNB personnelle, plafond digestif vélo $G_{\text{gut}}$ + seuil thermique GI, classification empirique des repas, cartes de propositions à valider + **Passeport Métabolique J30** exportable en Markdown).
 - **Aide contextuelle (`?`)** intégrée sur chaque métrique + **Coach IA Gemini (`✦`)** connecté à vos données réelles (analyse journée/sortie/digestion + estimation macros & FODMAPs par texte ou photo).
-- **Connectivité complète** : import auto-détecté **Juggluco (1 min)** / **LibreView (15 min)** / **xDrip+**, API **Intervals.icu** (sync 30j + streams + création/push des 5 champs custom sans underscore), et sync privée **Pixel 7 ↔ PC** via GitHub Gist secret.
+- **Connectivité complète** : import auto-détecté **Juggluco (1 min)** / **LibreView (15 min)** / **xDrip+**, API **Intervals.icu** (sync 30j + streams + création/push des 5 champs custom sans underscore), et liaison **Pixel 7 ↔ PC** par GitHub Gist secret, fusionnée et automatique si elle est activée.
 
 ## Déploiement rapide (2 minutes)
 

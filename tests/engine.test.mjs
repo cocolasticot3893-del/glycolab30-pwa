@@ -6,7 +6,7 @@ globalThis.window = {};
 const require = createRequire(import.meta.url);
 const vm = await import("node:vm");
 const fs = await import("node:fs");
-for (const f of ["engine-cgm", "engine-ride"]) vm.runInThisContext(fs.readFileSync(new URL(`../js/${f}.js`, import.meta.url), "utf8"));
+for (const f of ["engine-cgm", "engine-ride", "engine-fuel"]) vm.runInThisContext(fs.readFileSync(new URL(`../js/${f}.js`, import.meta.url), "utf8"));
 const C = window.GlycoCGM, R = window.GlycoRide;
 const T0 = new Date("2026-03-02T00:00:00").getTime(), MIN = 60000;
 const series = (n, f, start = T0) => Array.from({ length: n }, (_, m) => ({ ts: start + m * MIN, g: Math.round(f(m)), source: "ble-1m", sid: "S1", age: 5000 + m }));
@@ -53,4 +53,36 @@ test("un test A/B ne conclut pas avant 3 sorties par bras", () => {
   assert.equal(s([row("S1-A", 80), row("S1-B", 20)]), "cobalt");
   assert.equal(s([80, 75, 90].map((d) => row("S1-A", d)).concat([20, 30, 25].map((d) => row("S1-B", d)))), "moss");
   assert.equal(s([80, 30, 90].map((d) => row("S1-A", d)).concat([20, 85, 25].map((d) => row("S1-B", d)))), "amber");
+});
+
+test("type de séance : les minutes dures comptent, pas la moyenne", () => {
+  const ride = (w) => ({ id: "x", date: "2026-03-02", startTs: T0 + 600 * MIN, elapsedMin: 120, kj: 1500, ftp: 300, zone: "Z2", stream: Array.from({ length: 120 }, (_, m) => ({ ts: T0 + (600 + m) * MIN, watts: w(m) })) });
+  const cls = (w) => R.buildOutings({ rides: [ride(w)] })[0].cls;
+  assert.equal(cls(() => 190), "courte");
+  assert.equal(cls((m) => (m % 30 < 4 ? 340 : 170)), "intense");
+  assert.equal(cls((m) => (m < 45 ? 245 : 180)), "tempo");
+});
+
+test("un palier de débit demande deux sorties confortables", () => {
+  const row = (gh, gi) => ({ o: { cls: "intense", carbsGH: gh, durMin: 90, gi, giKnown: gi != null } });
+  const valid = (rows) => R.fuelLadder(rows).find((l) => l.key === "intense");
+  assert.equal(valid([row(110, 0), row(130, 0)]).valid, null);
+  assert.equal(valid([row(110, 0), row(112, 1), row(130, null)]).valid, 110);
+  assert.equal(valid([row(110, 0), row(110, 1)]).next, 120);
+  assert.equal(valid([row(130, 0), row(130, 1), row(130, 3), row(130, 4)]).valid, null);
+});
+
+test("débit prescrit selon la séance, réglable, chaleur prudente", () => {
+  const F = window.GlycoFuel, g = (o) => F.computeRidePlan({ durationMin: 180, tempC: 10, ...o }).targetGH;
+  assert.equal(g({ zone: "Z2" }), 90); assert.equal(g({ zone: "Z2", durationMin: 100 }), 70);
+  assert.equal(g({ zone: "Tempo" }), 110); assert.equal(g({ zone: "SV2/PMA" }), 130); assert.equal(g({ zone: "MAX" }), 150);
+  assert.equal(g({ zone: "SV2/PMA", strategy: { intense: 120 } }), 120);
+  assert.ok(g({ zone: "SV2/PMA", tempC: 30, validatedGH: 110 }) <= 110);
+  assert.ok(F.computeRidePlan({ zone: "SV2/PMA", durationMin: 180, tempC: 10, validatedGH: 90 }).stepNote);
+});
+
+test("bilan : consommé moins ingéré, jamais négatif", () => {
+  assert.deepEqual(R.carbBalance({ carbsUsed: 316, carbsGH: 130, durMin: 85 }), { used: 316, taken: 184, left: 132, fists: 3 });
+  assert.equal(R.carbBalance({ carbsUsed: 100, carbsGH: 90, durMin: 180 }).left, 0);
+  assert.equal(R.carbBalance({ carbsUsed: null, carbsGH: 90, durMin: 180 }), null);
 });

@@ -30,6 +30,11 @@
         offBikeWeighed: false,
         juggUrl: "http://127.0.0.1:17580",
         juggSecret: "",
+        juggAuto: true,
+        juggOk: 0,        // dernière lecture réussie ; 0 = jamais, donc aucun essai automatique
+        icuOk: 0,
+        linkAuto: false,
+        linkOk: 0,
         icuAthleteId: "0",
         icuApiKey: "",
         geminiApiKey: "",
@@ -58,6 +63,9 @@
       fuelLog: [],     // { id, ts, g, name } ; g = 0 pour un repère (ventre, coup de mou)
       products: [],
       live: null,
+      strategy: {},    // débits visés par type de séance ; vide = valeurs par défaut
+      fuelDeleted: [],
+      prefsAt: 0,
       eventTags: {},   // excursion -> origine
       answered: {},
       style: {}
@@ -847,7 +855,11 @@
     const tempC = Number($("calcTempC").value) || 18;
     const startTime = $("calcStartTime").value || "09:00";
 
-    $("calcGutBadge").textContent = `G_gut: ${state.evo.params.gutCeilingGH} g/h`;
+    const hard = ["Tempo", "SV2/PMA", "MAX"].includes(zone);
+    const step = window.GlycoRide.overview(state).ladder.find((l) => l.key === (hard ? "intense" : "endurance"));
+    $("calcGutBadge").textContent = step.valid ? `Acquis : ${step.valid} g/h` : "Aucun palier acquis";
+    $("calcGutBadge").className = `badge ${step.valid ? "badge-moss" : "badge-neutral"}`;
+    window.GlycoCurves.renderStrategy($("strategyInputs"), () => { renderPreRideCalc(); window.GlycoCurves.renderFuel(); });
 
     const plan = window.GlycoFuel.computeRidePlan({
       durationMin: durMin,
@@ -855,6 +867,8 @@
       zone,
       weightKg: state.profile.weightKg,
       gutCeilingGH: state.evo.params.gutCeilingGH,
+      strategy: state.strategy,
+      validatedGH: step.valid,
       tempC,
       choCostFactor: state.evo.params.choCostFactor,
       thermalGiLimitC: state.evo.params.thermalGiLimitC
@@ -884,7 +898,7 @@
 
       <div class="mb-8">
         <div class="flex-between text-xs mono">
-          <span>OSMOLALITÉ ESTIMÉE (${plan.recommendedWaterMlH} mL/h + ${plan.sodiumMgL} mg Na/L)</span>
+          <span>CONCENTRATION (${plan.recommendedWaterMlH} mL/h + ${plan.sodiumMgL} mg Na/L)</span>
           <strong class="text-${osmColor}">${plan.osmolalityPct} %</strong>
         </div>
         <div class="bar-meter mt-8"><div class="bar-fill ${osmColor}" style="width:${osmWidth}%"></div></div>
@@ -894,6 +908,8 @@
         <li><strong>Verrou anti-hypo échauffement :</strong> dernier repas clos à <strong class="mono">${deadStr}</strong> (T-180m), zéro sucre jusqu'à T-5m.</li>
         <li><strong>Oxydation estimée :</strong> ${plan.choOxidationGH} g/h (${plan.totalKj} kJ) → glycogène hépatique restant ~<strong>${plan.hepaticRemainingPct} %</strong>.</li>
         <li><strong>Dernière demi-heure :</strong> ${esc(plan.last30MinRule)}</li>
+        ${plan.targetGH > 120 ? `<li><strong>Au-delà de 120 g/h :</strong> pratique de terrain, bénéfice non démontré.</li>` : ""}
+        ${plan.stepNote ? `<li class="text-amber">${esc(plan.stepNote)}</li>` : ""}
         ${plan.heatNote ? `<li class="text-signal fw-700">${esc(plan.heatNote)}</li>` : ""}
       </ul>
     `;
@@ -910,7 +926,7 @@
     const badgeCls = res.status === "danger" ? "badge-signal" : (res.status === "warn" ? "badge-amber" : "badge-moss");
     $("liveOsmolalityBox").innerHTML = `
       <div class="flex-between">
-        <span class="mono text-xs fw-700">OSMOLALITÉ : ${res.osmolalityPct} %</span>
+        <span class="mono text-xs fw-700">CONCENTRATION : ${res.osmolalityPct} %</span>
         <span class="badge ${badgeCls}">${res.status === "danger" ? "RISQUE STASE" : (res.status === "warn" ? "SOUTENUE" : "ISOTONIQUE OK")}</span>
       </div>
       <div class="text-xs text-muted mt-8">${esc(res.verdict)}</div>
@@ -1217,6 +1233,9 @@
     $("cfgWeighed").checked = !!state.settings.offBikeWeighed;
     $("cfgJuggUrl").value = state.settings.juggUrl || "";
     $("cfgJuggSecret").value = state.settings.juggSecret || "";
+    $("cfgAutoJugg").checked = !!state.settings.juggAuto;
+    $("cfgAutoLink").checked = !!state.settings.linkAuto;
+    renderAutoStatus();
 
     $("cfgGistToken").value = state.settings.gistToken || "";
     $("cfgGistId").value = state.settings.gistId || "";
@@ -1224,6 +1243,8 @@
   }
 
   const SECRET_KEYS = ["icuApiKey", "geminiApiKey", "gistToken", "juggSecret"];
+  // Propres à l'appareil : ni exportées ni restaurées
+  const DEVICE_KEYS = ["juggUrl", "juggAuto", "juggOk", "icuOk", "linkAuto", "linkOk"];
   function withoutSecrets(s) {
     const out = serialize(s);
     out.settings = { ...out.settings };
@@ -1236,40 +1257,147 @@
       const v = prev.settings[k];
       if (v && v !== "0") next.settings[k] = v;
     }
+    for (const k of DEVICE_KEYS) next.settings[k] = prev.settings[k];
     return next;
   }
 
   /* ---------------- ENTRÉES CGM ---------------- */
-  function ingestCGM(parsed) {
+  function ingestCGM(parsed, keepDate = false) {
     if (state.isDemo) { state.isDemo = false; purgeDemo(state); }
     const empty = !state.cgmPoints.length;
     state.cgmPoints = window.GlycoCGM.mergePoints(state.cgmPoints, parsed.points);
     if (empty || state.profile.startDate > window.GlycoCGM.toDateKey(state.cgmPoints[0].ts)) alignStart(state);
-    state.activeDate = window.GlycoCGM.toDateKey(parsed.points[parsed.points.length - 1].ts);
+    if (!keepDate || empty) state.activeDate = window.GlycoCGM.toDateKey(parsed.points[parsed.points.length - 1].ts);
   }
 
-  async function syncJuggluco() {
-    const url = $("cfgJuggUrl").value.trim() || "http://127.0.0.1:17580";
-    state.settings.juggUrl = url;
-    state.settings.juggSecret = $("cfgJuggSecret").value.trim();
+  /* Un rafraîchissement de fond n'efface jamais une saisie en cours */
+  const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "") && !["checkbox", "radio", "file"].includes(document.activeElement.type);
+  let renderPending = false;
+  function softRender() {
+    if (typing()) { renderPending = true; return; }
+    renderPending = false;
+    renderAll();
+  }
+
+  let juggBusy = false;
+  async function syncJuggluco({ silent = false } = {}) {
+    if (juggBusy) return;
+    juggBusy = true;
+    if (!silent) {
+      state.settings.juggUrl = $("cfgJuggUrl").value.trim() || "http://127.0.0.1:17580";
+      state.settings.juggSecret = $("cfgJuggSecret").value.trim();
+      toast("Lecture de Juggluco…");
+    }
     const real = state.isDemo ? [] : state.cgmPoints;
-    const since = real.length ? real[real.length - 1].ts - 6 * 3600000 : 0; // 6 h de recouvrement
-    toast("Lecture de Juggluco…");
+    // Reprise d'après les mesures Juggluco seules : un import LibreView plus récent ne doit pas créer de trou
+    const own = real.filter((p) => p.source === "ble-1m");
+    const since = own.length ? own[own.length - 1].ts - 6 * 3600000 : 0;
     try {
-      const text = await window.GlycoAPIs.jugglucoFetch(url, state.settings.juggSecret, since);
+      const text = await window.GlycoAPIs.jugglucoFetch(state.settings.juggUrl, state.settings.juggSecret, since);
       const parsed = window.GlycoCGM.parseCGMFile(text, "juggluco.tsv");
       if (!parsed.count) throw new Error("Juggluco n'a renvoyé aucune mesure sur la période.");
       const before = real.length;
-      ingestCGM(parsed);
-      saveState();
-      $("cgmImportLog").textContent = `✓ Juggluco : ${state.cgmPoints.length - before} nouvelles mesures.`;
-      toast(`Juggluco : ${state.cgmPoints.length - before} nouvelles mesures.`, "moss");
-      renderAll();
+      ingestCGM(parsed, silent);
+      const added = state.cgmPoints.length - before;
+      state.settings.juggOk = Date.now();
+      autoError.jugg = "";
+      saveState(added > 0 || !silent);
+      $("cgmImportLog").textContent = `✓ Juggluco : ${added} nouvelles mesures.`;
+      if (!silent) { toast(`Juggluco : ${added} nouvelles mesures.${state.settings.juggAuto ? " La lecture se fera seule désormais." : ""}`, "moss"); renderAll(); }
+      else if (added) softRender(); else renderAutoStatus();
     } catch (err) {
+      autoError.jugg = err.message;
+      if (silent) { renderAutoStatus(); return; }
       saveState(false);
       $("cgmImportLog").textContent = `✕ ${err.message}`;
       toast(err.message, "amber");
+    } finally { juggBusy = false; }
+  }
+
+  /* ---------------- SYNCHRONISATIONS AUTOMATIQUES ---------------- */
+  const autoError = { jugg: "", link: "" };
+  let icuAuto = null, linkBusy = false;
+  const ago = (ts) => { const m = Math.round((Date.now() - ts) / 60000); return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 2880 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} jours`; };
+  function renderAutoStatus() {
+    const s = state.settings;
+    $("juggAutoStatus").textContent = !s.juggAuto ? "" : autoError.jugg ? `Dernier essai : ${autoError.jugg}` : s.juggOk ? `Dernière lecture ${ago(s.juggOk)}.` : "Démarre après une première lecture réussie avec le bouton, le temps d'accepter la demande de Chrome.";
+    $("linkStatus").textContent = !s.linkAuto ? "" : autoError.link ? `✕ ${autoError.link}` : s.linkOk ? `✓ Liaison faite ${ago(s.linkOk)}.` : "";
+  }
+
+  /* Sans permission déjà accordée, une requête locale au chargement est refusée ou affiche une invite surprise */
+  async function localNetworkGranted(url) {
+    const local = /\/\/(localhost|127\.|\[::1)/.test(url);
+    for (const name of [local ? "loopback-network" : "local-network", "local-network-access"]) {
+      try { return (await navigator.permissions.query({ name })).state === "granted"; } catch { /* nom inconnu de ce navigateur */ }
     }
+    return true;
+  }
+
+  function linkPayload() {
+    const notes = {};
+    for (const r of state.rides) {
+      if (r.icuId && (r.carbsGH != null || r.giScore != null || r.testArm)) notes[r.icuId] = { at: r.notedAt || 0, carbsGH: r.carbsGH ?? null, carbsSource: r.carbsSource || "", totalCarbsG: r.totalCarbsG ?? null, giScore: r.giScore ?? null, testArm: r.testArm || "" };
+    }
+    return { v: 1, cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {} } };
+  }
+
+  /* Union des deux appareils ; à conflit, la note la plus récente gagne */
+  function mergeLink(remote) {
+    const before = JSON.stringify(linkPayload());
+    const pts = unpackPoints(remote.cgm);
+    if (pts.length) ingestCGM({ points: pts }, true);
+    const dead = new Set([...(state.fuelDeleted || []), ...(remote.fuelDeleted || [])]);
+    const byId = new Map([...(remote.fuelLog || []), ...state.fuelLog].map((x) => [x.id, x]));
+    state.fuelLog = [...byId.values()].filter((x) => !dead.has(x.id)).sort((a, b) => a.ts - b.ts);
+    state.fuelDeleted = [...dead].slice(-500);
+    for (const r of state.rides) {
+      const n = (remote.notes || {})[r.icuId];
+      if (!n) continue;
+      const newer = (n.at || 0) > (r.notedAt || 0);
+      for (const k of ["carbsGH", "carbsSource", "totalCarbsG", "giScore", "testArm"]) if (newer || r[k] == null || r[k] === "") r[k] = n[k];
+      if (newer) r.notedAt = n.at;
+    }
+    state.eventTags = { ...(remote.eventTags || {}), ...(state.eventTags || {}) };
+    state.answered = { ...(remote.answered || {}), ...(state.answered || {}) };
+    if ((remote.prefsAt || 0) > (state.prefsAt || 0) && remote.prefs) { Object.assign(state, remote.prefs); state.prefsAt = remote.prefsAt; }
+    return JSON.stringify(linkPayload()) !== before;
+  }
+
+  async function syncLink({ silent = false } = {}) {
+    const s = state.settings;
+    if (linkBusy || state.isDemo) return;
+    if (!s.gistToken) { if (!silent) toast("Renseignez d'abord votre jeton GitHub.", "amber"); return; }
+    linkBusy = true;
+    try {
+      const remote = s.gistId ? await window.GlycoAPIs.linkPull(s.gistToken, s.gistId) : null;
+      const changed = remote ? mergeLink(remote) : false;
+      const mine = linkPayload();
+      // Notes de sorties que cet appareil n'a pas encore : les conserver dans l'envoi
+      if (remote) mine.notes = { ...(remote.notes || {}), ...mine.notes };
+      const same = remote && JSON.stringify(mine) === JSON.stringify(remote);
+      if (!same) s.gistId = await window.GlycoAPIs.linkPush(s.gistToken, s.gistId, mine);
+      s.linkOk = Date.now();
+      autoError.link = "";
+      saveState(changed);
+      if (changed) softRender(); else renderAutoStatus();
+      if (!silent) { renderLabo(window.GlycoEvo.evaluateEvolution(state)); toast("Liaison téléphone et PC à jour.", "moss"); }
+    } catch (err) {
+      autoError.link = err.message;
+      renderAutoStatus();
+      if (!silent) toast(err.message, "amber");
+    } finally { linkBusy = false; }
+  }
+
+  let autoRunning = false;
+  async function autoSync() {
+    if (autoRunning || document.visibilityState !== "visible" || state.isDemo) return;
+    autoRunning = true;
+    try {
+      const s = state.settings, now = Date.now();
+      if (s.juggAuto && s.juggOk && await localNetworkGranted(s.juggUrl)) await syncJuggluco({ silent: true });
+      if (s.icuOk && now - s.icuOk > 3 * 3600000 && icuAuto) await icuAuto({ silent: true });
+      if (s.linkAuto && s.gistToken && now - (s.linkOk || 0) > 30 * 60000) await syncLink({ silent: true });
+    } finally { autoRunning = false; }
   }
 
   /* ---------------- EVENT BINDINGS ---------------- */
@@ -1325,7 +1453,7 @@
     $("aiAnalyzeRideBtn").addEventListener("click", () => {
       const r = state.rides.find((x) => x.id === state.selectedRideId);
       const q = r
-        ? `Diagnostique ma sortie "${r.name}" (${r.date}, ${r.kj} kJ, ${r.carbsGH} g/h, osmolalité ${r.osmolalityPct}%, GI ${r.giScore}/5, T_core max ${r.maxCoreTemp || "n/a"}°C) : flux, risque de stase gastrique et ajustement exact pour la prochaine.`
+        ? `Diagnostique ma sortie "${r.name}" (${r.date}, ${r.kj} kJ, ${r.carbsGH} g/h, concentration ${r.osmolalityPct}%, GI ${r.giScore}/5, T_core max ${r.maxCoreTemp || "n/a"}°C) : flux, risque de stase gastrique et ajustement exact pour la prochaine.`
         : "Diagnostique ma dernière sortie vélo et mon ravitaillement.";
       openAiDrawer(q);
     });
@@ -1527,6 +1655,7 @@
         np: Number($("rideNp").value) || 0,
         carbsGH,
         carbsSource: "saisi",
+        notedAt: Date.now(),
         totalCarbsG,
         waterMlH,
         osmolalityPct: osm,
@@ -1625,7 +1754,7 @@
       e.target.value = "";
     });
 
-    for (const id of ["railJuggBtn", "curvesJuggBtn", "laboJuggBtn"]) $(id).addEventListener("click", syncJuggluco);
+    for (const id of ["railJuggBtn", "curvesJuggBtn", "laboJuggBtn"]) $(id).addEventListener("click", () => syncJuggluco());
 
     // JSON Backup & Restore
     $("exportAllJsonBtn").addEventListener("click", () => {
@@ -1688,10 +1817,21 @@
       }
     });
 
-    async function doFullIcuSync() {
+    $("cfgAutoJugg").addEventListener("change", (e) => { state.settings.juggAuto = e.target.checked; saveState(false); renderAutoStatus(); });
+    $("cfgAutoLink").addEventListener("change", (e) => {
+      const token = $("cfgGistToken").value.trim();
+      if (e.target.checked && !token) { e.target.checked = false; toast("Renseignez d'abord votre jeton GitHub.", "amber"); return; }
+      state.settings.linkAuto = e.target.checked;
+      if (e.target.checked) { state.settings.gistToken = token; state.settings.gistId = $("cfgGistId").value.trim(); }
+      saveState(false);
+      if (e.target.checked) syncLink();
+      else renderAutoStatus();
+    });
+
+    async function doFullIcuSync({ silent = false } = {}) {
       const { athleteId: id, apiKey: key } = resolveIcuCreds();
-      if (!key) { switchTab("labo"); toast("Configurez d'abord votre Clé API Intervals.icu.", "amber"); return; }
-      toast("Synchronisation Intervals.icu en cours…");
+      if (!key) { if (!silent) { switchTab("labo"); toast("Configurez d'abord votre Clé API Intervals.icu.", "amber"); } return; }
+      if (!silent) toast("Synchronisation Intervals.icu en cours…");
       try {
         const oldest = state.profile.startDate;
         const newest = todayKey();
@@ -1718,19 +1858,21 @@
           if (idx >= 0) state.rides[idx] = merged; else state.rides.push(merged);
         }
         state.plannedEvents = res.plannedEvents;
+        state.settings.icuOk = Date.now();
         saveState();
-        renderAll();
+        if (silent) softRender(); else renderAll();
         $("icuLogBox").textContent = `✓ Sync OK : ${Object.keys(res.wellnessMap).length} j Wellness, ${res.syncedRides.length} sorties, ${res.plannedEvents.length} séances planifiées J+1/J+2.`;
-        toast("Intervals.icu synchronisé (Wellness + Sorties + Streams + J+1/J+2) !", "moss");
+        if (!silent) toast("Intervals.icu synchronisé (Wellness + Sorties + Streams + J+1/J+2) !", "moss");
       } catch (err) {
         $("icuLogBox").textContent = `✕ Erreur Sync : ${err.message}`;
-        toast("Erreur Intervals.icu : " + err.message, "amber");
+        if (!silent) toast("Erreur Intervals.icu : " + err.message, "amber");
       }
     }
+    icuAuto = doFullIcuSync;
 
-    $("syncIcuFullBtn").addEventListener("click", doFullIcuSync);
-    $("railSyncIcuBtn").addEventListener("click", doFullIcuSync);
-    $("curvesIcuBtn").addEventListener("click", doFullIcuSync);
+    $("syncIcuFullBtn").addEventListener("click", () => doFullIcuSync());
+    $("railSyncIcuBtn").addEventListener("click", () => doFullIcuSync());
+    $("curvesIcuBtn").addEventListener("click", () => doFullIcuSync());
 
     $("quickPushIcuBtn").addEventListener("click", async () => {
       const icuCreds = resolveIcuCreds();
@@ -1877,4 +2019,8 @@
   }
   renderAll();
   syncGeminiModels({ forceRefresh: false });
+  document.addEventListener("visibilitychange", autoSync);
+  document.addEventListener("focusout", () => setTimeout(() => { if (renderPending) softRender(); }, 200));
+  setInterval(autoSync, 5 * 60000);
+  autoSync();
 })();
