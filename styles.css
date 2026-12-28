@@ -1284,3 +1284,8 @@ summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink
 .card select { max-width: 100%; }
 .card-head > .flex-wrap { min-width: 0; max-width: 100%; }
 .btn[hidden] { display: none; }
+.prob { display: grid; grid-template-columns: 110px minmax(0, 1fr) 46px; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; }
+.prob div { position: relative; height: 12px; border: 1.5px solid var(--border); background: var(--surface); }
+.prob div::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; border-left: 1.5px dashed var(--ink-muted); }
+.prob i { display: block; height: 100%; background: var(--moss); }
+.prob b { text-align: right; }

@@ -132,7 +132,7 @@ window.GlycoRide = (function () {
         discomfort: log.some((f) => f.ts >= g.start && f.ts <= g.end + 60 * MIN && f.name === "Ventre gêné"),
         giKnown: g.parts.some((r) => r.giScore != null),
         carbsGH: gh, fuelSource, intakes: taken,
-        arm: main.testArm || ""
+        arm: main.testArm || "", armPlanned: !!main.armPlanned
       };
     });
   }
@@ -459,65 +459,128 @@ window.GlycoRide = (function () {
 
   /* ---------- 8. Tests A/B ---------- */
   const TESTS = [
-    { id: "S1", title: "Démarrage : débit immédiat ou progressif", metric: "Pic de départ", unit: "mg/dL", better: "bas", threshold: 25,
+    { id: "S1", title: "Démarrage : débit immédiat ou progressif", metric: "Pic de départ", unit: "mg/dL", better: "bas", useful: 10, spread: 15, noise: 14.4, evidence: null,
       get: (r) => r.a.startPeak?.delta,
       A: "Habitude : boisson, et crème de riz s'il y en a, dès les premières minutes.",
       B: "Eau ou 15-20 g sur les 20 premières minutes, puis débit cible atteint vers 40 min. Crème de riz en 4 ou 5 prises, jamais en même temps que la boisson. Même total.",
       keep: "Même dernier repas, même heure, première heure en endurance." },
-    { id: "S2", title: "Fractionnement : grosses ou petites prises", metric: "Amplitude des vagues", unit: "mg/dL", better: "bas", threshold: 12,
+    { id: "S2", title: "Fractionnement : grosses ou petites prises", metric: "Amplitude des vagues", unit: "mg/dL", better: "bas", useful: 8, spread: 8, noise: 10, evidence: null,
       get: (r) => (r.a.waves ? r.a.waveAmp : 0),
       A: "Une prise de 25 à 45 g toutes les 30 à 40 min.",
       B: "Une prise de 12 à 20 g toutes les 10 à 15 min, même débit horaire.",
       keep: "Même produits, même débit, sortie d'au moins 2 h 30." },
-    { id: "S3", title: "Matin de vélo : ordre du petit-déjeuner", metric: "Creux des 45 premières minutes", unit: "mg/dL", better: "haut", threshold: 12,
+    { id: "S3", title: "Matin de vélo : ordre du petit-déjeuner", metric: "Creux des 45 premières minutes", unit: "mg/dL", better: "haut", useful: 10, spread: 10, noise: 23.5, evidence: { m: 5, s: 10, url: "https://doi.org/10.1080/17461391.2023.2233468", text: "48 799 prises analysées : les hypoglycémies de début d'effort se concentrent quand on mange 30 à 90 min avant. Sens étayé, ampleur de +5 mg/dL supposée." },
       get: (r) => r.a.startLow?.g,
       A: "Habitude : café, agave, cacahuète et banane au lever, crème de riz ensuite.",
       B: "Crème de riz d'abord, dès le lever. Café et cacahuète après. Banane gardée pour les 10 dernières minutes ou le début de la sortie.",
       keep: "Mêmes aliments, mêmes quantités, même délai entre lever et départ, première heure en endurance." },
-    { id: "S4", title: "Endurance longue : 90 ou 110 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", threshold: 12,
+    { id: "S4", title: "Endurance longue : 90 ou 110 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", useful: 8, spread: 10, noise: 10, evidence: null,
       get: (r) => r.a.drift,
       A: "90 g/h, glucose et fructose à 1:0,8.",
       B: "110 g/h, même recette, eau ajustée à 1 L par heure environ.",
       keep: "Sortie de 3 h 30 ou plus, même puissance. Le vrai juge est ailleurs : ventre, faim au retour, HRV et handgrip du lendemain (tableau Courbes)." },
-    { id: "S5", title: "Dîner après une grosse sortie", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "haut", threshold: 6,
+    { id: "S5", title: "Dîner après une grosse sortie", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "haut", useful: 4, spread: 5, noise: 8, evidence: null,
       get: (r) => r.night?.mean,
       A: "Dîner libre, selon la faim.",
       B: "Une grosse portion de féculents en plus, étalée si besoin, et une collation avant le coucher.",
       keep: "Sortie de plus de 2 400 kJ. Éviter de dormir sur le bras du capteur." },
-    { id: "S6", title: "Recette à haut débit : boisson ou hydrogel", metric: "Gêne digestive (0 à 5)", unit: "pt", better: "bas", threshold: 1,
+    { id: "S6", title: "Recette à haut débit : boisson ou hydrogel", metric: "Gêne digestive (0 à 5)", unit: "pt", better: "bas", useful: 0.5, spread: 0.8, noise: 1, evidence: { m: 0, s: 0.5, url: "https://doi.org/10.1139/apnm-2019-0802", text: "À vélo et à 68 g/h, l'hydrogel n'apportait rien : pas de gain attendu. Votre débit est plus élevé, donc à vérifier." },
       get: (r) => (r.o.giKnown ? r.o.gi : null),
       A: "Boisson 1:0,8 classique.",
       B: "Hydrogel maison 1:0,8, eau peu calcaire, préparé la veille.",
       keep: "Même débit (110 g/h ou plus), même volume d'eau, au moins 2 h 30. Noter le ventre après chaque sortie." },
-    { id: "S7", title: "Crème de riz : sucre de coco ou fructose", metric: "Effort perçu (RPE)", unit: "pt", better: "bas", threshold: 1,
+    { id: "S7", title: "Crème de riz : sucre de coco ou fructose", metric: "Effort perçu (RPE)", unit: "pt", better: "bas", useful: 0.5, spread: 0.8, noise: 1.2, evidence: { m: 0.2, s: 0.6, url: "https://doi.org/10.1123/ijsnem.2022-0067", text: "8 cyclistes : environ 5 % d'endurance en plus avec riz et fructose, mais contre du glucose, pas du sucre de coco, et sans mesure du RPE dans le résumé. Effet attendu réduit à 0,2 point, supposé." },
       get: (r) => r.o.rpe,
       A: "Crème de riz avec sucre de coco.",
       B: "Crème de riz avec la même quantité de fructose.",
       keep: "Même ordre du petit-déjeuner, même portion de riz, sorties longues de puissance semblable. La glycémie ne départage pas : dans l'essai riz + fructose, elle était identique alors que l'endurance montait d'environ 5 %." }
   ];
 
+  /* Bras tiré avant la sortie : posé sur la première sortie qui démarre ensuite */
+  function drawArm(t) {
+    const a = t.valuesA.length, b = t.valuesB.length;
+    return a === b ? (Math.random() < 0.5 ? "A" : "B") : a < b ? "A" : "B";
+  }
+  function applyPlan(state) {
+    const p = state.plannedArm;
+    if (!p) return false;
+    const next = state.rides.filter((r) => rideStart(r) >= p.at).sort((x, y) => rideStart(x) - rideStart(y))[0];
+    if (!next) return false;
+    if (!next.testArm) { next.testArm = p.arm; next.armPlanned = true; next.notedAt = Date.now(); }
+    state.plannedArm = null;
+    state.prefsAt = Date.now();
+    return true;
+  }
+
+  /* ---------- Probabilité que B soit meilleur ----------
+     Effet positif = B meilleur. Bruit : celui de vos sorties, compté comme 4 essais, puis mis à jour par les séries.
+     Deux points de départ, fixés dans TESTS avant les essais : neutre (centré sur 0) et étude (si elle existe). */
+  const NOISE_DF = 4;
+  // 95 % et non 90 % : le résultat est regardé après chaque sortie, ce qui multiplie les fausses alertes (simulé : 3 à 15 % sur 10 paires, contre 12 à 33 %)
+  const SURE = 0.95;
+  const sumSq = (v) => { const m = mean(v); return v.reduce((s, x) => s + (x - m) ** 2, 0); };
+  function posterior(d, se, df, prior) {
+    const w5 = Number.isFinite(se) ? 5 * se : 0;
+    const lo = Math.min(prior.m - 5 * prior.s, d - w5), hi = Math.max(prior.m + 5 * prior.s, d + w5), n = 1200, h = (hi - lo) / n;
+    const x = [], w = [];
+    let sum = 0;
+    for (let i = 0; i <= n; i++) {
+      const e = lo + i * h;
+      const v = Math.exp(-0.5 * ((e - prior.m) / prior.s) ** 2) * (Number.isFinite(se) ? (1 + ((d - e) / se) ** 2 / df) ** (-(df + 1) / 2) : 1);
+      x.push(e); w.push(v); sum += v;
+    }
+    const above = (t) => w.reduce((s, v, i) => s + (x[i] > t ? v : x[i] === t ? v / 2 : 0), 0) / sum;
+    const q = (p) => { let c = 0; for (let i = 0; i <= n; i++) { c += w[i]; if (c >= p * sum) return x[i]; } return hi; };
+    return { p: above(0), above, mean: x.reduce((s, e, i) => s + e * w[i], 0) / sum, lo: q(0.1), hi: q(0.9) };
+  }
+  function compareArms(A, B, t, history = []) {
+    const nA = A.length, nB = B.length, sign = t.better === "haut" ? 1 : -1;
+    const sd0 = history.length >= 5 ? Math.max(Math.sqrt(sumSq(history) / (history.length - 1)), t.noise / 2) : t.noise;
+    const neutral = { m: 0, s: t.spread };
+    if (!nA || !nB) return { sd: sd0, study: t.evidence ? posteriorPrior(t.evidence) : null };
+    const df = NOISE_DF + nA - 1 + nB - 1, sd = Math.sqrt((NOISE_DF * sd0 * sd0 + sumSq(A) + sumSq(B)) / df);
+    const d = sign * (mean(B) - mean(A)), se = (a, b) => sd * Math.sqrt(1 / a + 1 / b);
+    const own = posterior(d, se(nA, nB), df, neutral), study = t.evidence ? posterior(d, se(nA, nB), df, t.evidence) : null;
+    // Essais restants si l'écart observé se maintient
+    let more = own.p >= SURE || own.p <= 1 - SURE ? 0 : null;
+    for (let k = 1; k <= 20 && more === null; k++) {
+      const a = Math.max(nA, Math.ceil((nA + nB + k) / 2)), b = Math.max(nB, nA + nB + k - a);
+      const p = posterior(d, se(a, b), NOISE_DF + a + b - 2, neutral).p;
+      if (p >= SURE || p <= 1 - SURE) more = k;
+    }
+    return { sd, d, own, study, useful: own.above(t.useful), more };
+  }
+  const posteriorPrior = (e) => ({ p: posterior(0, Infinity, 1, e).p });
+
   function testResults(rows) {
     return TESTS.map((t) => {
-      const pick = (arm) => rows.filter((r) => r.a && r.o.arm === t.id + "-" + arm).map(t.get).filter((v) => v != null);
+      const value = (r) => { const v = r.a ? t.get(r) : null; return Number.isFinite(v) ? v : null; };
+      const pick = (arm) => rows.filter((r) => r.o.arm === t.id + "-" + arm).map(value).filter((v) => v != null);
       const A = pick("A"), B = pick("B");
+      const history = rows.filter((r) => !(r.o.arm || "").startsWith(t.id)).map(value).filter((v) => v != null);
+      const stat = compareArms(A, B, t, history);
+      const diff = A.length && B.length ? +(mean(B) - mean(A)).toFixed(1) : null;
       let verdict = "À lancer", tone = "neutral";
-      if (A.length || B.length) { verdict = `En cours : A ${A.length}/3, B ${B.length}/3`; tone = "cobalt"; }
-      let diff = null;
-      if (A.length && B.length) diff = r0(median(B) - median(A));
-      if (A.length >= 3 && B.length >= 3) {
-        const up = t.better === "haut";
-        const good = up ? diff >= t.threshold : -diff >= t.threshold;
-        const bad = up ? -diff >= t.threshold : diff >= t.threshold;
-        const apart = Math.min(...A) > Math.max(...B) || Math.min(...B) > Math.max(...A);
-        if (good && apart) { verdict = "B nettement meilleur sur ce critère"; tone = "moss"; }
-        else if (bad && apart) { verdict = "A nettement meilleur sur ce critère"; tone = "signal"; }
-        else { verdict = "Non concluant : séries qui se chevauchent ou écart trop petit"; tone = "amber"; }
+      if (A.length || B.length) { verdict = `Trop tôt : A ${A.length}, B ${B.length}`; tone = "cobalt"; }
+      if (A.length >= 2 && B.length >= 2) {
+        const p = stat.own.p, sure = A.length >= 3 && B.length >= 3;
+        const best = p >= 0.5 ? "B" : "A", c = Math.max(p, 1 - p);
+        if (c >= SURE && sure) { verdict = `${best} très probablement meilleur`; tone = best === "B" ? "moss" : "signal"; }
+        else if (c >= 0.75) { verdict = `${best} plutôt meilleur, fragile`; tone = "cobalt"; }
+        else { verdict = "Indécis"; tone = "amber"; }
       }
+      const warn = [];
+      if (diff != null && stat.study) {
+        if ((stat.own.p - 0.5) * (posteriorPrior(t.evidence).p - 0.5) < 0 && Math.abs(stat.own.p - 0.5) > 0.1) warn.push("Vos essais vont contre l'étude : fiez-vous plutôt au chiffre sans étude et continuez.");
+        else if (Math.abs(stat.study.p - stat.own.p) >= 0.12) warn.push("L'étude pèse encore plus que vos essais.");
+      }
+      const tagged = rows.filter((r) => (r.o.arm || "").startsWith(t.id)), late = tagged.filter((r) => !r.o.armPlanned).length;
+      if (late) warn.push(`${late} sortie${late > 1 ? "s classées" : " classée"} après coup : preuve plus faible qu'un tirage avant la sortie.`);
       // Ressenti et performance : lus à côté du critère principal, jamais fondus dans le verdict
       const side = (arm, get) => { const v = rows.filter((r) => r.o.arm === t.id + "-" + arm).map(get).filter((x) => x != null); return v.length ? { med: median(v), n: v.length } : null; };
       const extra = [["Ventre (0 à 5)", (r) => (r.o.giKnown ? r.o.gi : null)], ["Effort perçu (RPE 1 à 10)", (r) => r.o.rpe], ["Watts par battement, 30 à 90 min", (r) => r.o.eff]]
         .map(([label, get]) => ({ label, A: side("A", get), B: side("B", get) }));
-      return { ...t, valuesA: A, valuesB: B, diff, verdict, tone, extra };
+      return { ...t, valuesA: A, valuesB: B, diff, verdict, tone, extra, stat, warn };
     });
   }
 
@@ -590,5 +653,5 @@ window.GlycoRide = (function () {
     return val;
   }
 
-  return { overview, buildOutings, analyzeOuting, analyzeNight, buildNights, findPeaks, findExcursions, betaSummary, restControl, buildFindings, testResults, buildQuestions, offBikeGuides, fuelLadder, carbBalance, targetFor, evidence, CLASSES, TESTS, median, rideStart, rideElapsed };
+  return { compareArms, drawArm, applyPlan, overview, buildOutings, analyzeOuting, analyzeNight, buildNights, findPeaks, findExcursions, betaSummary, restControl, buildFindings, testResults, buildQuestions, offBikeGuides, fuelLadder, carbBalance, targetFor, evidence, CLASSES, TESTS, median, rideStart, rideElapsed };
 })();

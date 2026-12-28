@@ -1306,9 +1306,9 @@
   function linkPayload() {
     const notes = {};
     for (const r of state.rides) {
-      if (r.icuId && (r.carbsGH != null || r.giScore != null || r.rpe != null || r.testArm)) notes[r.icuId] = { at: r.notedAt || 0, carbsGH: r.carbsGH ?? null, carbsSource: r.carbsSource || "", totalCarbsG: r.totalCarbsG ?? null, giScore: r.giScore ?? null, rpe: r.rpe ?? null, testArm: r.testArm || "" };
+      if (r.icuId && (r.carbsGH != null || r.giScore != null || r.rpe != null || r.testArm)) notes[r.icuId] = { at: r.notedAt || 0, carbsGH: r.carbsGH ?? null, carbsSource: r.carbsSource || "", totalCarbsG: r.totalCarbsG ?? null, giScore: r.giScore ?? null, rpe: r.rpe ?? null, testArm: r.testArm || "", armPlanned: !!r.armPlanned };
     }
-    return { v: 1, cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, meals: state.meals, dayNotes: state.dayNotes || {}, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {} } };
+    return { v: 1, cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, meals: state.meals, dayNotes: state.dayNotes || {}, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {}, plannedArm: state.plannedArm || null } };
   }
 
   /* Union des deux appareils ; à conflit, la note la plus récente gagne */
@@ -1324,7 +1324,7 @@
       const n = (remote.notes || {})[r.icuId];
       if (!n) continue;
       const newer = (n.at || 0) > (r.notedAt || 0);
-      for (const k of ["carbsGH", "carbsSource", "totalCarbsG", "giScore", "rpe", "testArm"]) if (newer || r[k] == null || r[k] === "") r[k] = n[k];
+      for (const k of ["carbsGH", "carbsSource", "totalCarbsG", "giScore", "rpe", "testArm", "armPlanned"]) if (newer || r[k] == null || r[k] === "") r[k] = n[k];
       if (newer) r.notedAt = n.at;
     }
     const meals = new Map([...(remote.meals || []), ...state.meals].map((x) => [x.id, x]));
@@ -1670,6 +1670,7 @@
         state.selectedRideId = newId;
         toast("Sortie vélo enregistrée !", "moss");
       }
+      window.GlycoRide.applyPlan(state);
       saveState();
       renderAll();
     });
@@ -1846,6 +1847,7 @@
           if (idx >= 0) state.rides[idx] = merged; else state.rides.push(merged);
         }
         state.plannedEvents = res.plannedEvents;
+        window.GlycoRide.applyPlan(state);
         state.settings.icuOk = Date.now();
         saveState();
         if (silent) softRender(); else renderAll();

@@ -197,7 +197,7 @@ window.GlycoCurves = (function () {
     }));
     $("outingsTable").querySelectorAll("[data-arm]").forEach((s) => s.addEventListener("change", () => {
       const ride = state.rides.find((r) => r.id === s.dataset.arm);
-      if (ride) { ride.testArm = s.value; ride.notedAt = Date.now(); api.save(); api.rerender(); }
+      if (ride) { ride.testArm = s.value; ride.armPlanned = false; ride.notedAt = Date.now(); api.save(); api.rerender(); }
     }));
     $("outingsTable").querySelectorAll("[data-rpe]").forEach((s) => s.addEventListener("change", () => {
       const ride = state.rides.find((r) => r.id === s.dataset.rpe);
@@ -364,6 +364,7 @@ window.GlycoCurves = (function () {
   function renderTests() {
     const ov = window.GlycoRide.overview(state);
     renderLadder(ov);
+    const plan = state.plannedArm;
     $("fieldTests").innerHTML = ov.tests.map((t) => {
       const all = [...t.valuesA, ...t.valuesB];
       const lo = Math.min(...all), hi = Math.max(...all), pos = (v) => (hi === lo ? 50 : 6 + (88 * (v - lo)) / (hi - lo));
@@ -373,9 +374,27 @@ window.GlycoCurves = (function () {
         <dl class="arms"><dt>A</dt><dd>${esc(t.A)}</dd><dt>B</dt><dd>${esc(t.B)}</dd><dt>=</dt><dd>${esc(t.keep)}</dd></dl>
         ${all.length ? strip(t.valuesA, "A") + strip(t.valuesB, "B") : ""}
         ${t.extra.some((x) => x.A || x.B) ? `<table class="data-table"><thead><tr><th>À côté</th><th>A</th><th>B</th></tr></thead><tbody>${t.extra.map((x) => `<tr><td>${esc(x.label)}</td>${[x.A, x.B].map((v) => `<td class="mono">${v ? `${+v.med.toFixed(2)} <span class="text-muted">n=${v.n}</span>` : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}
-        <p class="text-xs text-muted">Critère : ${esc(t.metric.toLowerCase())}, ${t.better === "bas" ? "plus bas" : "plus haut"} est mieux${t.diff != null ? `. Écart B moins A : ${sg(t.diff)} ${t.unit}` : ""}. Conclusion seulement à 3 sorties par bras, écart d'au moins ${t.threshold} ${t.unit} et séries séparées.</p>
+        ${probability(t)}
+        ${t.warn.map((w) => `<p class="text-xs text-amber mt-8">${esc(w)}</p>`).join("")}
+        ${t.evidence ? `<p class="text-xs text-muted mt-8">Étude : ${esc(t.evidence.text)} <a href="${esc(t.evidence.url)}" target="_blank" rel="noopener">Source</a></p>` : `<p class="text-xs text-muted mt-8">Aucune étude directe retenue : seuls vos essais comptent.</p>`}
+        <p class="text-xs text-muted mt-8">Critère : ${esc(t.metric.toLowerCase())}, ${t.better === "bas" ? "plus bas" : "plus haut"} est mieux. Bruit d'une sortie à l'autre : environ ${num(t.stat.sd)} ${t.unit}.</p>
+        <div class="mt-8">${plan && plan.arm.startsWith(t.id) ? `<b>Prochaine sortie : bras ${plan.arm.slice(3)}.</b> <button class="btn btn-sm btn-ghost" data-cancel-arm>Annuler</button>` : `<button class="btn btn-sm" data-draw="${t.id}">Tirer A ou B pour la prochaine sortie</button>`}</div>
       </article>`;
     }).join("");
+    const setPlan = (p) => { state.plannedArm = p; state.prefsAt = Date.now(); api.save(); renderTests(); };
+    $("fieldTests").querySelectorAll("[data-draw]").forEach((b) => b.addEventListener("click", () => setPlan({ arm: `${b.dataset.draw}-${window.GlycoRide.drawArm(ov.tests.find((t) => t.id === b.dataset.draw))}`, at: Date.now() })));
+    $("fieldTests").querySelectorAll("[data-cancel-arm]").forEach((b) => b.addEventListener("click", () => setPlan(null)));
+  }
+
+  const num = (v) => String(+Number(v).toFixed(Math.abs(v) >= 10 ? 0 : 1)).replace(".", ",");
+  function probability(t) {
+    const s = t.stat, pc = (p) => Math.min(99, Math.max(1, Math.round(100 * p)));
+    if (!s.own) return s.study ? `<p class="text-sm mt-8">Avant vos essais, d'après l'étude : <b>${pc(s.study.p)} %</b> de chances que B soit meilleur.</p>` : "";
+    const bar = (label, p) => `<div class="prob"><span>${label}</span><div><i style="width:${pc(p)}%"></i></div><b class="mono">${pc(p)} %</b></div>`;
+    const more = s.more === 0 ? "Assez net pour décider, si chaque bras a au moins 3 sorties." : s.more ? `Si l'écart se maintient, encore environ ${Math.max(s.more, 6 - t.valuesA.length - t.valuesB.length)} sortie(s).` : "Même avec 20 sorties de plus, ce serait encore indécis : passer à un autre test.";
+    return `<div class="mt-8"><p class="text-sm"><b>Chances que B soit meilleur</b></p>
+      ${bar("Vos essais seuls", s.own.p)}${s.study ? bar("Avec l'étude", s.study.p) : ""}
+      <p class="text-xs mt-8">Gain estimé : ${num(s.own.mean)} ${t.unit}, probablement entre ${num(s.own.lo)} et ${num(s.own.hi)} (8 chances sur 10 ; négatif = A meilleur). Gain utile, au moins ${num(t.useful)} ${t.unit} : ${pc(s.useful)} %. ${more}</p></div>`;
   }
 
   /* ---------------- EXPORT DE LA JOURNÉE ---------------- */

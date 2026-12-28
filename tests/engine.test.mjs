@@ -55,6 +55,28 @@ test("un test A/B ne conclut pas avant 3 sorties par bras", () => {
   assert.equal(s([80, 30, 90].map((d) => row("S1-A", d)).concat([20, 85, 25].map((d) => row("S1-B", d)))), "amber");
 });
 
+test("probabilité A/B : neutre à égalité, sens respecté, étude prudente, conflit signalé", () => {
+  const S = (id) => R.TESTS.find((t) => t.id === id);
+  assert.ok(Math.abs(R.compareArms([50, 60, 70], [50, 60, 70], S("S1")).own.p - 0.5) < 0.01);
+  assert.ok(R.compareArms([80, 85, 90], [40, 45, 50], S("S1")).own.p > 0.95, "S1 : plus bas = mieux");
+  assert.ok(R.compareArms([80, 85, 90], [40, 45, 50], S("S3")).own.p < 0.2, "S3 : plus haut = mieux");
+  const s3 = R.compareArms([80, 85, 90], [82, 87, 92], S("S3"));
+  assert.ok(s3.study.p > s3.own.p && s3.own.lo < s3.own.mean && s3.own.mean < s3.own.hi);
+  assert.ok(R.compareArms([], [], S("S3")).study.p > 0.6 && !R.compareArms([], [], S("S1")).study);
+  const row = (arm, g) => ({ o: { arm, armPlanned: true }, a: { startLow: { g } } });
+  const bad = R.testResults([90, 95, 92].map((g) => row("S3-A", g)).concat([60, 62, 58].map((g) => row("S3-B", g)))).find((t) => t.id === "S3");
+  assert.ok(bad.warn.some((w) => w.includes("contre l'étude")) && !bad.warn.some((w) => w.includes("après coup")));
+});
+
+test("bras tiré avant la sortie : posé sur la première sortie suivante, une seule fois", () => {
+  const at = T0 + 500 * MIN, ride = (id, m, arm) => ({ id, startTs: T0 + m * MIN, testArm: arm });
+  const st = { plannedArm: { arm: "S3-B", at }, rides: [ride("c", 900), ride("a", 400), ride("b", 600)] };
+  assert.equal(R.applyPlan(st), true);
+  assert.deepEqual(st.rides.map((r) => r.testArm), [undefined, undefined, "S3-B"]);
+  assert.equal(st.plannedArm, null); assert.equal(R.applyPlan(st), false);
+  assert.equal(R.drawArm({ valuesA: [1, 2], valuesB: [1] }), "B");
+});
+
 test("type de séance : les minutes dures comptent, pas la moyenne", () => {
   const ride = (w) => ({ id: "x", date: "2026-03-02", startTs: T0 + 600 * MIN, elapsedMin: 120, kj: 1500, ftp: 300, zone: "Z2", stream: Array.from({ length: 120 }, (_, m) => ({ ts: T0 + (600 + m) * MIN, watts: w(m) })) });
   const cls = (w) => R.buildOutings({ rides: [ride(w)] })[0].cls;
@@ -132,4 +154,11 @@ test("pack : une sortie absente de GlycoLab vient d'Intervals, sans modifier l'�
   const noted = window.GlycoExport.withIntervals({ ...state, rides: [{ id: "a", icuId: "i1", startTs: T0 + 600 * MIN, elapsedMin: 120, carbsGH: 90, ftp: null, stream: [] }] }, [{ activity: act, streams: { time, watts: time.map(() => 210) } }]);
   assert.equal(noted.rides.length, 1); assert.equal(noted.rides[0].carbsGH, 90); assert.equal(noted.rides[0].ftp, 400); assert.equal(noted.rides[0].stream.length, 120);
   assert.equal(window.GlycoExport.withIntervals(full, [{ activity: act }]).rides.length, 1);
+});
+
+test("export : eau, pesée et sudation", () => {
+  const md = (x) => window.GlycoExport.buildMarkdown({ cgmPoints: series(1440, () => 100), rides: [{ id: "a", name: "S", date: "2026-03-02", startTs: T0 + 600 * MIN, elapsedMin: 120, durationMin: 120, carbsGH: 90, ...x }], meals: [], fuelLog: [] }, "2026-03-02", { brief: true });
+  assert.ok(md({}).includes("Hydratation : non renseignée"));
+  const s = md({ waterMlH: 750, weightPreKg: 70, weightPostKg: 69.5 });
+  for (const x of ["1.5 L (750 mL/h)", "12 g/100 mL", "sudation : 1 L/h"]) assert.ok(s.includes(x), x);
 });

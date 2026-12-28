@@ -193,6 +193,12 @@ window.GlycoExport = (() => {
     }
     if (!d.rows.length) add("");
 
+    const tests = R().overview(state).tests.filter((t) => t.stat.own);
+    if (tests.length) {
+      const pc = (p) => `${Math.round(100 * p)} %`;
+      add("### Tests personnels, toutes sorties confondues", ...tests.map((t) => `- ${t.id}, ${t.title} : ${t.verdict}. A ${t.valuesA.length} sorties, B ${t.valuesB.length}. Probabilité que B soit meilleur : ${pc(t.stat.own.p)} avec ses essais seuls${t.stat.study ? `, ${pc(t.stat.study.p)} avec l'étude` : ""}. Gain estimé ${n1(t.stat.own.mean, 1)} ${t.unit} (80 % : ${n1(t.stat.own.lo, 1)} à ${n1(t.stat.own.hi, 1)}).${t.warn.length ? ` ${t.warn.join(" ")}` : ""}`), "");
+    }
+
     add("## 5. Questions de l'application");
     const ans = state.answered || {};
     if (d.questions.length) add(...d.questions.map((q) => `- ${q.text} → ${!ans[q.id] ? "**sans réponse**" : ans[q.id] === "passé" ? "ne sait pas" : ans[q.id]}`));
