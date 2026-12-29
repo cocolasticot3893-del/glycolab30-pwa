@@ -621,7 +621,12 @@
             <p class="text-xs text-muted mt-8">Le jour exporté est celui choisi en haut de page. Ni clé, ni identifiant de compte, ni position GPS.</p>
           </div>
           <div class="card mb-12">
-            <div class="card-head"><span class="card-label">TROIS PREMIÈRES HEURES, TOUTES SORTIES</span></div>
+            <div class="card-head"><span class="card-label" id="overlayTitle">TROIS PREMIÈRES HEURES, TOUTES SORTIES</span></div>
+            <div class="pill-group mb-12" role="group" aria-label="Superposer les courbes">
+              <button type="button" class="pill-btn active" data-overlay="rides" aria-pressed="true">Par sortie</button>
+              <button type="button" class="pill-btn" data-overlay="days" aria-pressed="false">Par jour</button>
+            </div>
+            <p class="text-sm mono" id="overlayPick" role="status" aria-live="polite"></p>
             <div id="overlayChart"></div>
           </div>
           <div class="card mb-12">

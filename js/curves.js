@@ -41,20 +41,107 @@ window.GlycoCurves = (function () {
     return d;
   }
 
+  let overlayMode = "rides";
+  let selDay = null;
+  const DAY_LIMIT = 30;
+  const jour = (key) => new Date(key + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit" });
+
+  /* Appui n'importe où sur le graphique : la courbe la plus proche du doigt, à 25 unités près */
+  function pickNearest(el, curves, onPick) {
+    const svg = el.querySelector("svg");
+    svg.style.cursor = "pointer";
+    svg.addEventListener("click", (e) => {
+      const m = svg.getScreenCTM();
+      if (!m) return;
+      const px = (e.clientX - m.e) / m.a, py = (e.clientY - m.f) / m.d;
+      let best = null;
+      for (const c of curves) for (const [x, y] of c.xy) {
+        const d = Math.hypot(x - px, y - py);
+        if (d <= 25 && (!best || d < best.d)) best = { d, id: c.id };
+      }
+      if (best) onPick(best.id);
+    });
+  }
+
+  /* Journées entières superposées, à l'heure de l'horloge */
+  function renderDays(el, pick) {
+    const S = window.GlycoCGM;
+    const byDay = new Map();
+    for (const p of state.cgmPoints) {
+      const k = S.toDateKey(p.ts);
+      if (!byDay.has(k)) byDay.set(k, []);
+      byDay.get(k).push(p);
+    }
+    const keys = [...byDay.keys()].sort().slice(-DAY_LIMIT);
+    if (!keys.length) { pick.textContent = ""; el.innerHTML = empty("Aucune mesure. Lisez Juggluco en direct ou importez son export « Flux »."); return; }
+    if (!keys.includes(selDay)) selDay = keys[keys.length - 1];
+    const days = keys.map((k) => ({ key: k, pts: S.smooth([...byDay.get(k)].sort((a, b) => a.ts - b.ts), 5) }));
+    const all = days.flatMap((d) => d.pts.map((p) => p.g));
+    const top = Math.max(230, Math.ceil(all.reduce((a, b) => Math.max(a, b), 0) / 10) * 10);
+    const bot = Math.min(50, Math.floor(all.reduce((a, b) => Math.min(a, b), 999) / 10) * 10);
+    /* La journée tient entière sur un téléphone : pas de défilement latéral */
+    const W = Math.max(320, Math.min(860, el.clientWidth || 860)), H = 300, pad = { l: 34, r: 12, t: 16, b: 28 };
+    const minute = (ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+    const X = (m) => pad.l + (m / 1440) * (W - pad.l - pad.r);
+    const { y, grid } = frame(W, H, pad, bot, top, [70, 100, 140, 180, 220], (W < 560 ? [0, 6, 12, 18, 24] : [0, 3, 6, 9, 12, 15, 18, 21, 24]).map((h) => [h * 60, h + " h"]), X);
+    const bins = {};
+    const curves = days.map((d) => {
+      for (const p of d.pts) { const b = Math.floor(minute(p.ts) / 15) * 15; ((bins[b] = bins[b] || {})[d.key] = bins[b][d.key] || []).push(p.g); }
+      return { id: d.key, xy: d.pts.map((p) => [X(minute(p.ts)), y(p.g)]) };
+    });
+    const lines = days.map((d) => {
+      const on = d.key === selDay;
+      return { on, d: `<path d="${path(d.pts, (p) => X(minute(p.ts)), y)}" fill="none" stroke="${on ? "var(--signal)" : "var(--ink-faint)"}" stroke-width="${on ? 2.4 : 1}" opacity="${on ? 1 : 0.55}" stroke-linejoin="round" data-day="${d.key}"><title>${esc(jour(d.key))}</title></path>` };
+    }).sort((a, b) => a.on - b.on);
+    const need = Math.max(3, days.length * 0.4);
+    const med = Object.keys(bins).map(Number).sort((a, b) => a - b)
+      .filter((b) => Object.keys(bins[b]).length >= need)
+      .map((b) => ({ ts: b * MIN, g: window.GlycoRide.median(Object.values(bins[b]).map((v) => v.reduce((s, g) => s + g, 0) / v.length)) }));
+    const sd = days.find((d) => d.key === selDay);
+    const g = sd.pts.map((p) => p.g);
+    pick.textContent = `${jour(selDay)} : moyenne ${Math.round(g.reduce((s, v) => s + v, 0) / g.length)}, de ${Math.round(Math.min(...g))} à ${Math.round(Math.max(...g))} mg/dL`;
+    el.innerHTML = `<div class="chart-wrap"><svg class="chart-svg" style="min-width:0" viewBox="0 0 ${W} ${H}" role="img" aria-label="Glycémie de chaque journée, de 0 h à 24 h">
+      <rect x="${pad.l}" y="${y(140)}" width="${W - pad.l - pad.r}" height="${y(70) - y(140)}" fill="var(--moss-soft)" opacity="0.55"/>
+      ${grid}${lines.map((l) => l.d).join("")}
+      ${med.length ? `<path d="${path(med, (p) => X(p.ts / MIN + 7.5), y, 16 * MIN)}" fill="none" stroke="var(--ink)" stroke-width="3"/>` : ""}
+    </svg></div>
+    <div class="pill-group mt-8">${[...keys].reverse().map((k) => `<button type="button" class="pill-btn ${k === selDay ? "active" : ""}" data-pick-day="${k}" aria-pressed="${k === selDay}">${esc(jour(k))}</button>`).join("")}</div>
+    <div class="chart-legend"><span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Jour choisi</span><span class="legend-item"><span class="legend-swatch" style="background:var(--ink-faint)"></span>Autres jours</span>${med.length ? `<span class="legend-item"><span class="legend-swatch" style="background:var(--ink)"></span>Médiane</span>` : ""}<span>mg/dL, ${DAY_LIMIT} derniers jours au plus. Touchez une courbe pour voir sa date.</span></div>`;
+    const choose = (k) => { selDay = k; renderDays(el, pick); };
+    el.querySelectorAll("[data-pick-day]").forEach((b) => b.addEventListener("click", () => choose(b.dataset.pickDay)));
+    pickNearest(el, curves, choose);
+  }
+
+  function renderTop(ov, selId) {
+    const el = $("overlayChart"), pick = $("overlayPick");
+    const days = overlayMode === "days";
+    $("overlayTitle").textContent = days ? "JOURNÉES SUPERPOSÉES" : "TROIS PREMIÈRES HEURES, TOUTES SORTIES";
+    document.querySelectorAll("[data-overlay]").forEach((b) => {
+      const on = b.dataset.overlay === overlayMode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+      b.onclick = () => { overlayMode = b.dataset.overlay; renderTop(ov, selId); };
+    });
+    if (days) renderDays(el, pick);
+    else renderOverlay(el, pick, ov, selId);
+  }
+
   /* Toutes les sorties alignées sur le départ */
-  function renderOverlay(el, ov, selId) {
+  function renderOverlay(el, pick, ov, selId) {
+    pick.textContent = "";
     const rows = ov.rows.filter((r) => r.a);
     if (!rows.length) { el.innerHTML = empty("Aucune sortie couverte par le capteur. Importez le flux Juggluco puis synchronisez Intervals.icu."); return; }
     const W = 860, H = 280, pad = { l: 42, r: 14, t: 16, b: 28 }, from = -30, to = 180;
     const X = (m) => pad.l + ((m - from) / (to - from)) * (W - pad.l - pad.r);
     const { y, grid } = frame(W, H, pad, 50, 230, [70, 100, 140, 180, 220], [[0, "départ"], [30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"], [180, "3 h"]], X);
     const S = window.GlycoCGM;
-    const bins = {};
+    const bins = {}, curves = [];
     const lines = rows.map((r) => {
       const pts = S.smooth(S.slice(state.cgmPoints, r.o.start - 30 * MIN, Math.min(r.o.end, r.o.start + 180 * MIN)), 2.5);
       for (const p of pts) { const b = Math.round((p.ts - r.o.start) / MIN / 5) * 5; (bins[b] = bins[b] || {})[r.o.id] = p.g; }
+      curves.push({ id: r.o.id, xy: pts.map((p) => [X((p.ts - r.o.start) / MIN), y(p.g)]) });
       const on = r.o.id === selId;
-      return { on, d: `<path d="${path(pts, (p) => X((p.ts - r.o.start) / MIN), y)}" fill="none" stroke="${on ? "var(--signal)" : "var(--ink-faint)"}" stroke-width="${on ? 2.6 : 1.1}" opacity="${on ? 1 : 0.6}" data-outing="${esc(r.o.id)}" style="cursor:pointer"><title>${esc(dm(r.o.date))} ${hm(r.o.start)} · ${dur(r.o.durMin)}</title></path>` };
+      return { on, d: `<path d="${path(pts, (p) => X((p.ts - r.o.start) / MIN), y)}" fill="none" stroke="${on ? "var(--signal)" : "var(--ink-faint)"}" stroke-width="${on ? 2.6 : 1.1}" opacity="${on ? 1 : 0.6}" data-outing="${esc(r.o.id)}"><title>${esc(dm(r.o.date))} ${hm(r.o.start)} · ${dur(r.o.durMin)}</title></path>` };
     }).sort((a, b) => a.on - b.on);
     const med = Object.keys(bins).map(Number).sort((a, b) => a - b)
       .filter((b) => Object.keys(bins[b]).length >= Math.max(3, rows.length * 0.4))
@@ -66,7 +153,9 @@ window.GlycoCurves = (function () {
       <path d="${path(med, (p) => X(p.ts / MIN), y)}" fill="none" stroke="var(--ink)" stroke-width="3"/>
     </svg></div>
     <div class="chart-legend"><span class="legend-item"><span class="legend-swatch" style="background:var(--ink)"></span>Médiane des sorties</span><span class="legend-item"><span class="legend-swatch" style="background:var(--signal)"></span>Sortie choisie</span><span class="legend-item"><span class="legend-swatch" style="background:var(--ink-faint)"></span>Autres sorties</span><span>mg/dL, zone verte 70 à 140</span></div>`;
-    el.querySelectorAll("[data-outing]").forEach((p) => p.addEventListener("click", () => select(p.dataset.outing)));
+    const chosen = rows.find((r) => r.o.id === selId);
+    if (chosen) pick.textContent = `${jour(chosen.o.date)} ${hm(chosen.o.start)} · ${dur(chosen.o.durMin)}`;
+    pickNearest(el, curves, select);
   }
 
   /* Une sortie : avant, pendant, après */
@@ -164,7 +253,7 @@ window.GlycoCurves = (function () {
     $("findingsList").innerHTML = ov.findings.length ? ov.findings.map(findingCard).join("") : empty("Il faut au moins deux sorties couvertes par le capteur pour établir un constat.");
     $("findingsList").querySelectorAll("[data-goto-test]").forEach((b) => b.addEventListener("click", () => { api.switchTab("tests"); $("test-" + b.dataset.gotoTest)?.scrollIntoView({ block: "center" }); }));
 
-    renderOverlay($("overlayChart"), ov, sel?.o.id);
+    renderTop(ov, sel?.o.id);
     renderOne($("outingChart"), sel);
     renderNights($("nightsChart"), ov.nights);
     renderBalance(ov);
