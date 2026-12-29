@@ -6,7 +6,7 @@ globalThis.window = {};
 const require = createRequire(import.meta.url);
 const vm = await import("node:vm");
 const fs = await import("node:fs");
-for (const f of ["engine-cgm", "engine-ride", "engine-fuel", "day-export"]) vm.runInThisContext(fs.readFileSync(new URL(`../js/${f}.js`, import.meta.url), "utf8"));
+for (const f of ["profiles", "api-clients", "engine-cgm", "engine-ride", "engine-fuel", "day-export"]) vm.runInThisContext(fs.readFileSync(new URL(`../js/${f}.js`, import.meta.url), "utf8"));
 const C = window.GlycoCGM, R = window.GlycoRide;
 const T0 = new Date("2026-03-02T00:00:00").getTime(), MIN = 60000;
 const series = (n, f, start = T0) => Array.from({ length: n }, (_, m) => ({ ts: start + m * MIN, g: Math.round(f(m)), source: "ble-1m", sid: "S1", age: 5000 + m }));
@@ -161,4 +161,106 @@ test("export : eau, pesée et sudation", () => {
   assert.ok(md({}).includes("Hydratation : non renseignée"));
   const s = md({ waterMlH: 750, weightPreKg: 70, weightPostKg: 69.5 });
   for (const x of ["1.5 L (750 mL/h)", "12 g/100 mL", "sudation : 1 L/h"]) assert.ok(s.includes(x), x);
+});
+
+/* ---------- Profils et champ Edge ---------- */
+const P = window.GlycoProfiles;
+function memoryStore(init = {}) {
+  const m = new Map(Object.entries(init));
+  window.localStorage = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  return m;
+}
+const packed = (sid) => JSON.stringify({ cgmPacked: C.packPoints(series(30, () => 100).map((p) => ({ ...p, sid }))) });
+
+test("profils : le principal garde sa clé, les autres ont la leur", () => {
+  const m = memoryStore({ glycolab_state_v2: packed("S1") });
+  assert.equal(P.keyOf(P.read().active), "glycolab_state_v2");
+  const before = m.get("glycolab_state_v2");
+  const id = P.create("Léa");
+  P.activate(id);
+  assert.equal(P.read().active, id);
+  assert.notEqual(P.keyOf(id), "glycolab_state_v2");
+  assert.throws(() => P.create("léa"), /déjà utilisé/);
+  assert.throws(() => P.remove(P.MAIN));
+  m.set(P.keyOf(id), packed("S9"));
+  P.remove(id);
+  assert.equal(P.read().active, P.MAIN);
+  assert.equal(m.has(P.keyOf(id)), false);
+  assert.equal(m.get("glycolab_state_v2"), before);
+});
+
+test("profils : registre abîmé, retour au principal", () => {
+  memoryStore({ glycolab_profiles_v1: "{abîmé" });
+  assert.equal(P.read().active, P.MAIN);
+  memoryStore({ glycolab_profiles_v1: JSON.stringify({ active: "pinconnu", list: null }) });
+  assert.equal(P.read().active, P.MAIN);
+});
+
+test("profils : le capteur d'une autre personne est reconnu", () => {
+  memoryStore({ glycolab_state_v2: packed("S1") });
+  const id = P.create("Léa"), pts = (sid) => series(5, () => 90).map((p) => ({ ...p, sid }));
+  assert.equal(P.ownerOf(pts("S1"), [], id).id, P.MAIN);
+  assert.equal(P.ownerOf(pts("S2"), [], id), null);
+  assert.equal(P.ownerOf(pts("S1"), pts("S1"), P.MAIN), null);
+  assert.match(P.mismatch({ name: "Léa", points: [] }, { name: "Tom", points: [] }), /Tom/);
+  assert.match(P.mismatch({ name: "", points: pts("S1") }, { points: pts("S2") }), /aucun capteur/);
+  assert.equal(P.mismatch({ name: "Léa", points: pts("S1") }, { points: [...pts("S1"), ...pts("S2")] }), "");
+  assert.equal(P.mismatch({ name: "", points: [] }, { name: "Tom", points: pts("S2") }), "");
+});
+
+test("échelle : un débutant ne reçoit pas 90 g/h comme premier palier", () => {
+  assert.equal(R.fuelLadder([], 60)[0].next, 70);
+  assert.equal(R.fuelLadder([])[0].next, 90);
+});
+
+test("champ Edge : lisible, secret exigé, trop ancien, adresse refusée", async () => {
+  const real = globalThis.fetch, now = Date.now(), check = window.GlycoAPIs.edgeCheck;
+  const answer = (status, body) => { globalThis.fetch = async (u) => { assert.ok(!/token|secret/.test(u)); return { ok: status === 200, status, json: async () => body }; }; };
+  try {
+    answer(200, [{ sgv: 104, date: now - 60000 }]);
+    assert.equal((await check("", now)).ok, true);
+    answer(403);
+    assert.equal((await check("", now)).code, 403);
+    answer(200, [{ sgv: 104, date: now - 3600000 }]);
+    assert.equal((await check("", now)).ok, false);
+    assert.match((await check("http://192.168.1.5:17580", now)).message, /127\.0\.0\.1/);
+  } finally { globalThis.fetch = real; }
+});
+
+test("rééquilibrage : la sortie est exclue, la baisse est mesurée, les jours vides ignorés", () => {
+  const D = 1440, start = T0 + 0;
+  const pts = series(14 * D, (m) => { const h = (m % D) / 60; return h >= 10 && h < 12 ? 190 : m < 7 * D ? 125 : 110; }, start);
+  const outings = Array.from({ length: 14 }, (_, i) => ({ start: start + (i * D + 600) * MIN, end: start + (i * D + 720) * MIN }));
+  const nights = Array.from({ length: 14 }, (_, i) => ({ date: C.toDateKey(start + (i * D + 720) * MIN), mean: i < 7 ? 120 : 105, warmup: false }));
+  const w = R.balance(pts, outings, nights);
+  assert.deepEqual(w.map((x) => [x.days, x.mean, x.night, x.over140]), [[7, 125, 120, 0], [7, 110, 105, 0]]);
+  assert.ok(R.balance(pts, [], nights)[1].over140 >= 8);
+  assert.equal(R.balance(pts.slice(0, 3 * D), [], []).length, 0);
+  assert.ok(R.offBikeGuides([], [], [], "2026-03-02", { goal: "equilibre" }).some((g) => g.t === "Ordre du repas"));
+  assert.ok(!R.offBikeGuides([], [], [], "2026-03-02").some((g) => g.t === "Ordre du repas"));
+});
+
+test("objectif : tests, constats, questions et paliers suivent la personne", () => {
+  const ids = (g) => R.testsFor(g).map((t) => t.id);
+  assert.deepEqual(ids("perf"), ["S1", "S2", "S3", "S4", "S5", "S6", "S7"]);
+  assert.deepEqual(ids("equilibre"), ["S1", "S2", "E1", "E2", "E3", "E4"]);
+  assert.ok(R.testsFor("equilibre").filter((t) => /nuit/.test(t.metric)).every((t) => t.better === "bas"));
+  const f = [{ id: "nuit", test: "S5", action: "x" }];
+  assert.equal(R.adaptFindings(f, "perf", [])[0].test, "S5");
+  assert.match(R.adaptFindings(f, "equilibre", [{ below70: 0 }])[0].action, /Rien à corriger/);
+  assert.equal(R.adaptFindings(f, "equilibre", [{ below70: 30 }])[0].action, "x");
+  const today = C.toDateKey(Date.now());
+  const nights = ["2026-03-02", "2026-03-03", "2026-03-04", today].map((date, i) => ({ date, mean: i === 3 ? 125 : 105, below70: 0, warmup: false }));
+  const ask = (goal) => R.buildQuestions([], [], nights, { style: { goal } }).all.map((q) => q.id);
+  assert.deepEqual(ask("equilibre"), ["high_" + today]);
+  assert.deepEqual(ask("perf"), []);
+  assert.equal(R.fuelLadder([], 90, 90)[0].next, 90);
+  assert.equal(R.fuelLadder([], 60, 60)[0].next, null);
+});
+
+test("export du jour : l'objectif de rééquilibrage est écrit", () => {
+  const st = (goal) => ({ cgmPoints: series(1440, () => 100), rides: [], fuelLog: [], meals: [], profile: {}, settings: {}, style: { goal, walk: "assis" } });
+  const md = (g) => window.GlycoExport.buildMarkdown(st(g), "2026-03-02");
+  assert.match(md("equilibre"), /Objectif : faire baisser/);
+  assert.doesNotMatch(md("perf"), /Objectif : faire baisser/);
 });

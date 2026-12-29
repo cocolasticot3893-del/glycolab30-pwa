@@ -373,6 +373,27 @@ window.GlycoAPIs = (function () {
     } finally { clearTimeout(timer); }
   }
 
+  /* ---------------- 1 ter. CE QU'UN CHAMP CONNECT IQ OBTIENDRAIT DE JUGGLUCO ----------------
+     Même adresse que les champs du commerce, sans secret : ils n'ont en général pas de réglage pour l'envoyer.
+     200 : lisible. 403 : secret exigé. Échec réseau : serveur arrêté, ou navigateur seul bloqué. */
+  async function edgeCheck(baseUrl, now = Date.now()) {
+    const base = (baseUrl || "http://127.0.0.1:17580").replace(/\/+$/, "");
+    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(base)) return { ok: false, message: "À lancer sur le téléphone relié à l'Edge, avec l'adresse 127.0.0.1 : c'est la seule que Garmin accepte sans https." };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch(`${base}/sgv.json?brief_mode=Y&count=2`, { signal: ctl.signal, cache: "no-store", targetAddressSpace: "loopback" });
+      if (res.status === 403) return { ok: false, code: 403, message: "Juggluco exige le secret. Un champ qui ne sait pas l'envoyer restera vide : voir les deux réglages possibles ci-dessus." };
+      if (!res.ok) return { ok: false, message: `Juggluco a répondu HTTP ${res.status}.` };
+      const last = (await res.json())[0];
+      if (!last || !(last.sgv > 0)) return { ok: false, message: "Juggluco répond, mais sans mesure récente." };
+      const age = Math.round((now - Number(last.date)) / 60000);
+      return { ok: age <= 15, message: `Juggluco donne ${Math.round(last.sgv)} mg/dL, mesuré il y a ${age} min. ${age <= 15 ? "Un champ sans secret peut le lire ; reste à vérifier sur l'Edge." : "Trop ancien : vérifiez la liaison avec le capteur."}` };
+    } catch (e) {
+      return { ok: false, message: e.name === "AbortError" ? "Juggluco n'a pas répondu en 15 s." : "Pas de réponse lisible. Soit le serveur web est arrêté, soit Chrome n'a pas l'autorisation, soit « Local seulement » est coché sans secret : dans ce dernier cas l'Edge peut lire, mais pas GlycoLab." };
+    } finally { clearTimeout(timer); }
+  }
+
   /* ---------------- 2. GITHUB GIST PRIVATE SYNC (PIXEL 7 <-> PC) ---------------- */
   async function gistPush(token, gistId, stateSnapshot) {
     const headers = {
@@ -619,14 +640,14 @@ window.GlycoAPIs = (function () {
     return text;
   }
 
-  async function askGeminiCoach(apiKey, model, userQuestion, telemetryContext) {
-    const systemBrief = `Tu es le physiologiste nutrition & endurance de GlycoLab 30 pour un cycliste élite amateur (70 kg, peu de viande et de poisson, capteur FreeStyle Libre 2 lu par Juggluco).
+  async function askGeminiCoach(apiKey, model, userQuestion, telemetryContext, athlete) {
+    const systemBrief = `Tu es le physiologiste nutrition & endurance de GlycoLab 30 pour un cycliste d'endurance (${athlete.weightKg} kg ; régime : ${athlete.diet} ; capteur : ${athlete.sensor}).
 Règles strictes :
 - Réponds en français, direct, concret, actionnable (zéro blabla générique, zéro avertissement médical bateau).
 - Distingue toujours le mode Repos/Stabilité du mode Effort/Flux (hyperglycémie fonctionnelle normale en SV2/PMA).
 - Les repas hors vélo ne sont pas pesés : donne des repères en portions, jamais un total en grammes.
 - Distingue ce qui est mesuré, supposé et inconnu ; un capteur CGM est moins précis à l'effort et sous 70 mg/dL.
-- Stratégie de l'athlète : débit bas en endurance courte, plus élevé quand la durée ou l'intensité montent (jusqu'à 130-150 g/h, à valider palier par palier) ; au-delà de 120 g/h, dis que le bénéfice n'est pas démontré.
+${athlete.glucoseMeds ? "- PRIORITAIRE : cette personne déclare un diabète ou un traitement qui fait baisser la glycémie. Ne propose ni dose ni ajustement de traitement, ne présente jamais un creux comme anodin, et renvoie ces décisions à son équipe soignante. Cette règle prime sur la consigne de ne pas donner d'avertissement.\n" : ""}${athlete.rebalance ? "- Objectif de cette personne : faire baisser une glycémie qu'elle trouve haute hors effort, sans sous-alimenter l'entraînement. Juge la nuit et les heures hors vélo, pas les pics à l'effort. Ne propose ni régime pauvre en glucides ni sortie à jeun, et ne pose aucun diagnostic : seul un dosage en laboratoire le permet.\n" : ""}- Débits visés par l'athlète : ${athlete.strategy}, à valider palier par palier ; au-delà de 120 g/h, dis que le bénéfice n'est pas démontré.
 - Prends en compte la concentration des bidons, les FODMAPs J-1 et le lien digestion GI -> HRV/Handgrip.
 Voici les données réelles actuelles de l'athlète (JSON) :
 ${JSON.stringify(telemetryContext, null, 2)}
@@ -636,8 +657,8 @@ Demande de l'athlète : ${userQuestion}`;
     return await geminiCall(apiKey, model, [{ text: systemBrief }]);
   }
 
-  async function estimateMealWithGemini(apiKey, model, textDescription, imageBase64 = null, imageMime = "image/jpeg") {
-    const prompt = `Analyse ce repas d'un athlète d'endurance (régime peu carné / sans viande).
+  async function estimateMealWithGemini(apiKey, model, textDescription, imageBase64 = null, imageMime = "image/jpeg", diet = "non précisé") {
+    const prompt = `Analyse ce repas d'un athlète d'endurance (régime : ${diet}).
 Retourne UNIQUEMENT un objet JSON valide avec ces clés exactes :
 {
   "name": "Nom court clair en français",
@@ -671,6 +692,7 @@ Description utilisateur : ${textDescription || "(voir photo jointe)"}`;
     icuPushDailyWellness,
     icuSyncAll,
     jugglucoFetch,
+    edgeCheck,
     linkPull,
     linkPush,
     gistPush,

@@ -167,9 +167,10 @@ window.GlycoCurves = (function () {
     renderOverlay($("overlayChart"), ov, sel?.o.id);
     renderOne($("outingChart"), sel);
     renderNights($("nightsChart"), ov.nights);
+    renderBalance(ov);
 
     // Tableau
-    const opts = (arm) => `<option value="">—</option>` + window.GlycoRide.TESTS.map((t) => ["A", "B"].map((x) => { const v = t.id + "-" + x; return `<option value="${v}" ${v === arm ? "selected" : ""}>${t.id} bras ${x}</option>`; }).join("")).join("");
+    const opts = (arm) => `<option value="">—</option>` + window.GlycoRide.TESTS.filter((t) => window.GlycoRide.testsFor(window.GlycoRide.goalOf(state)).includes(t) || (arm || "").startsWith(t.id)).map((t) => ["A", "B"].map((x) => { const v = t.id + "-" + x; return `<option value="${v}" ${v === arm ? "selected" : ""}>${t.id} bras ${x}</option>`; }).join("")).join("");
     $("outingsTable").querySelector("tbody").innerHTML = [...rows].reverse().map((r) => {
       const { o, a } = r;
       return `<tr class="${o.id === sel?.o.id ? "sel" : ""}">
@@ -244,16 +245,37 @@ window.GlycoCurves = (function () {
     { id: "snack", label: "Entre les repas", c: ["rien", "fruits", "oléagineux", "sucré"] },
     { id: "last", label: "Dernier repas avant de rouler", c: ["plus de 3 h", "2 à 3 h", "1 à 2 h", "moins de 1 h"] },
     { id: "dinner", label: "Dîner par rapport au déjeuner", c: ["plus léger", "équivalent", "plus copieux"] },
-    { id: "volume", label: "Quantités décidées par", c: ["la faim", "l'habitude", "un plan"] }
+    { id: "volume", label: "Quantités décidées par", c: ["la faim", "l'habitude", "un plan"] },
+    { id: "drinks", goal: "equilibre", label: "Boissons sucrées ou jus hors vélo", c: ["jamais", "parfois", "chaque jour"] },
+    { id: "starch", goal: "equilibre", label: "Féculents au dîner", c: ["peu", "une portion", "deux ou plus"] },
+    { id: "walk", goal: "equilibre", label: "Après le repas principal", c: ["assis", "debout ou actif", "marche"] }
   ];
   function renderStyle() {
     const st = state.style || {};
-    $("styleQuestions").innerHTML = STYLE_Q.map((q) => `<div class="field"><label>${esc(q.label)}</label><div class="pill-group">${q.c.map((c) => `<button type="button" class="pill-btn ${st[q.id] === c ? "active" : ""}" data-style="${q.id}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div></div>`).join("");
+    $("styleQuestions").innerHTML = STYLE_Q.filter((q) => !q.goal || q.goal === window.GlycoRide.goalOf(state)).map((q) => `<div class="field"><label>${esc(q.label)}</label><div class="pill-group">${q.c.map((c) => `<button type="button" class="pill-btn ${st[q.id] === c ? "active" : ""}" data-style="${q.id}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div></div>`).join("");
     $("styleQuestions").querySelectorAll("[data-style]").forEach((b) => b.addEventListener("click", () => {
       state.style = { ...(state.style || {}), [b.dataset.style]: b.dataset.v };
       state.prefsAt = Date.now();
       api.save(); api.rerender();
     }));
+  }
+
+  /* ---------------- RÉÉQUILIBRAGE ---------------- */
+  function renderBalance(ov) {
+    const on = (state.style || {}).goal === "equilibre";
+    $("balanceCard").hidden = !on;
+    if (!on) return;
+    const w = window.GlycoRide.balance(state.cgmPoints, ov.outings, ov.nights);
+    const last = w[w.length - 1], prev = w[w.length - 2];
+    const day = (k) => k.slice(8) + "/" + k.slice(5, 7);
+    let verdict = "Il faut au moins 4 jours complets de capteur pour un premier repère.";
+    if (last && !prev) verdict = "Premier repère posé. La comparaison viendra avec le bloc de 7 jours suivant.";
+    if (last && prev) {
+      const d = last.mean - prev.mean;
+      const same = last.sensors.length === 1 && prev.sensors.length === 1 && last.sensors[0] === prev.sensors[0];
+      verdict = `Moyenne hors effort : ${d > 0 ? "+" : ""}${d} mg/dL par rapport au bloc précédent. ` + (same ? (Math.abs(d) < 5 ? "Écart trop petit pour conclure." : "Même capteur : la comparaison est directe, mais deux semaines ne suffisent pas à désigner la cause.") : "Capteurs différents : l'écart peut venir du capteur, pas de l'alimentation.");
+    }
+    $("balanceBox").innerHTML = (w.length ? `<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Bloc</th><th>Jours</th><th>Nuit</th><th>Moyenne</th><th>Plus de 140</th><th>Moins de 70</th></tr></thead><tbody>${w.map((x) => `<tr><td>${day(x.from)} au ${day(x.to)}</td><td>${x.days}</td><td>${x.night ?? "—"}</td><td>${x.mean}</td><td>${x.over140} %</td><td>${x.below70} %</td></tr>`).join("")}</tbody></table></div>` : "") + `<p class="text-sm mt-8">${esc(verdict)}</p>`;
   }
 
   function renderGuides(el, dateKey) {
@@ -411,6 +433,8 @@ window.GlycoCurves = (function () {
   let packState = "";
   async function loadPack() {
     if (packState) return;
+    // PhysioPulse ne contient que les données du profil principal : ne jamais les mêler à celles d'un autre
+    if (!api.isMain) { $("packStatus").textContent = "Pack complet réservé au profil principal : PhysioPulse n'a pas de profils. L'export simple fonctionne."; return; }
     packState = "chargement";
     const btns = ["packMdBtn", "packShareBtn", "packCopyBtn"].map($);
     const status = (m, tone) => { $("packStatus").textContent = m; $("packStatus").classList.toggle("text-signal", tone === "crit"); };
@@ -442,14 +466,14 @@ window.GlycoCurves = (function () {
     const md = () => window.GlycoExport.buildMarkdown(state, dk());
     const say = (m, tone = "moss") => api.toast(m, tone);
     $("dayNote").addEventListener("change", saveNote);
-    $("exportMdBtn").addEventListener("click", () => { api.download(`GlycoLab_${dk()}.md`, md(), "text/markdown"); say("Journée téléchargée."); });
-    $("exportCsvBtn").addEventListener("click", () => { api.download(`GlycoLab_${dk()}_1min.csv`, window.GlycoExport.buildCsv(state, dk()), "text/csv"); say("Série à la minute téléchargée."); });
+    $("exportMdBtn").addEventListener("click", () => { api.download(`GlycoLab_${api.fileTag()}${dk()}.md`, md(), "text/markdown"); say("Journée téléchargée."); });
+    $("exportCsvBtn").addEventListener("click", () => { api.download(`GlycoLab_${api.fileTag()}${dk()}_1min.csv`, window.GlycoExport.buildCsv(state, dk()), "text/csv"); say("Série à la minute téléchargée."); });
     $("exportCopyBtn").addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(md()); say("Journée copiée : collez-la dans la discussion."); }
       catch { say("Copie refusée par le navigateur : utilisez Télécharger.", "amber"); }
     });
     // Android partage un .txt, pas un .md
-    const file = () => new File([md()], `GlycoLab_${dk()}.txt`, { type: "text/plain" });
+    const file = () => new File([md()], `GlycoLab_${api.fileTag()}${dk()}.txt`, { type: "text/plain" });
     const can = !!navigator.canShare && navigator.canShare({ files: [new File(["x"], "x.txt", { type: "text/plain" })] });
     $("exportShareBtn").hidden = !can;
     $("exportShareBtn").addEventListener("click", async () => {

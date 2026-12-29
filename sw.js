@@ -1,10 +1,11 @@
-const CACHE_NAME = 'glycolab30-v2.5.0';
+const CACHE_NAME = 'glycolab30-v2.6.0';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
   './icon.svg',
+  './js/profiles.js',
   './js/help-data.js',
   './js/engine-cgm.js',
   './js/engine-ride.js',

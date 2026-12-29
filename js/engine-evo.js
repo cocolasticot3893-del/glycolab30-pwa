@@ -243,7 +243,8 @@ window.GlycoEvo = (function () {
     // Loop 1: Personal GNB Baseline Calibration
     const gnbs = summaries.map((d) => d.gnb).filter((v) => v !== null);
     const learnedGNB = gnbs.length >= 3 ? Math.round(median(gnbs)) : state.evo.params.personalGNB;
-    if (gnbs.length >= 3 && Math.abs(learnedGNB - state.evo.params.personalGNB) >= 3) {
+    // Objectif « rééquilibrer » : ne pas entériner comme normale une nuit que l'on cherche à faire baisser
+    if ((state.style || {}).goal !== "equilibre" && gnbs.length >= 3 && Math.abs(learnedGNB - state.evo.params.personalGNB) >= 3) {
       const id = `evo_gnb_${learnedGNB}`;
       if (!dismissed.has(id) && !accepted.has(id)) {
         proposals.push({

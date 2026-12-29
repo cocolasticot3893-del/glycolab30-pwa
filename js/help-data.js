@@ -98,7 +98,7 @@ window.GlycoHelp = {
     },
     ea_leucine: {
       title: "Disponibilité Énergétique (EA 7j) & Seuil de Leucine",
-      summary: "Sécuriser la récupération tendineuse et musculaire sans viande.",
+      summary: "Sécuriser la récupération tendineuse et musculaire, avec ou sans viande.",
       body: `
         <p><strong>EA (Energy Availability) :</strong> <code>(Apport kcal - Dépense vélo kJ) ÷ Masse maigre (kg)</code>. Sous <strong>30 kcal/kg FFM</strong> sur plusieurs jours, le corps bascule en économie (baisse HRV, nuits basses, récupération lente). Cible bloc vélo : <strong>≥ 40–45 kcal/kg</strong>.</p>
         <p><strong>Seuil de Leucine (régime peu carné) :</strong> dans les 2h post-séance, visez <strong>30–35 g de protéines</strong> apportant ~3 g de leucine (skyr/fromage blanc, œufs, isolat de soja, ou mélange pois/riz) + 1,0–1,2 g/kg de glucides.</p>
@@ -205,7 +205,7 @@ window.GlycoHelp = {
       objective: "Calibrer la vitesse de resynthèse et vérifier la sensibilité insulinique post-bloc.",
       timerMin: 90,
       steps: [
-        "Juste après une sortie > 2 500–3 000 kJ (dans les 30 min), ingérez 1,0–1,2 g/kg de glucides modérés/rapides + 30–35 g protéines haute leucine (sans viande).",
+        "Juste après une sortie > 2 500–3 000 kJ (dans les 30 min), ingérez 1,0–1,2 g/kg de glucides modérés/rapides + 30–35 g protéines haute leucine.",
         "Observez la courbe CGM sur 90 min : sur muscle vidé et sain, le pic reste étonnamment modéré et bref.",
         "Si pic prolongé > 160 mg/dL en fin de Semaine 3, réduisez la charge mécanique 48h et fractionnez les glucides (Phase 3)."
       ]

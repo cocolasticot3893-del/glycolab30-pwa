@@ -31,7 +31,7 @@ Tests : `node --test tests/engine.test.mjs`. Données stockées sous `glycolab_s
 
 ## Déploiement rapide (2 minutes)
 
-1. Décompressez `glycolab30-pwa.zip` dans un dossier local (ex. `C:\Users\alexi\glycolab30-pwa`).
+1. Décompressez `glycolab30-pwa.zip` dans un dossier local (ex. `C:\Workspace\01_SPORT_BIO\glycolab30-pwa`).
 2. Lancez PowerShell dans ce dossier et exécutez :
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\deploy-glycolab30.ps1
@@ -45,3 +45,32 @@ Tests : `node --test tests/engine.test.mjs`. Données stockées sous `glycolab_s
 Onglet Courbes : `.md` prêt à coller dans une discussion avec une IA, `.csv` à la minute, copie ou partage Android. Généré par `js/day-export.js`, sans réseau, sans clé ni identifiant.
 
 Le « pack complet » réunit GlycoLab, Intervals.icu et PhysioPulse. Il est fabriqué par `physio-telemetry-pwa/day-pack.js`, chargé depuis la même origine ; sans lui, l'export simple reste disponible.
+
+## Deuxième utilisateur
+
+**Sur son propre téléphone (Android)** : ouvrir la même adresse GlycoLab suffit, les données restent dans son navigateur. Labo > Profils : nom, capteur, régime. Il lui faut son capteur, Juggluco sur ce téléphone, sa clé Intervals.icu et, pour la liaison PC, son propre jeton et son propre Gist.
+
+**Sur un PC partagé** : Labo > Profils > « Ajouter une personne ». Chaque profil a ses données, ses clés et son Gist. Ce n'est pas une protection : aucun mot de passe.
+
+- Le profil principal garde la clé `glycolab_state_v2` ; les autres utilisent `glycolab_state_v2::<id>`. Seul le principal accède au coffre Sport Hub et au pack PhysioPulse.
+- Un capteur déjà connu d'un profil est refusé dans un autre. Une liaison sans capteur commun, ou portant un autre nom, s'arrête avant la fusion.
+- Un nouvel arrivant démarre à 45, 60, 60, 75 et 90 g/h (courte, longue, tempo, intense, max) : réglage prudent choisi pour l'application, à relever palier par palier.
+- Objectif « Rééquilibrer la glycémie hors effort » : ajoute dans Courbes une tendance par blocs de 7 jours, sorties exclues, et adapte directives, questions, constats et tests (E1 à E4 remplacent S3 à S7).
+- Ne jamais déposer d'export ni de sauvegarde dans ce dépôt : il est public.
+
+## Glycémie en direct sur Edge 1040
+
+Capteur → Juggluco → `http://127.0.0.1:17580/sgv.json` → Garmin Connect (même téléphone Android) → champ Connect IQ.
+
+1. Juggluco > Settings > Exchange data > Web server : actif.
+2. GlycoLab, sur ce téléphone : Labo > « Tester la lecture pour l'Edge ».
+3. Installer un champ compatible xDrip / Juggluco (essai conseillé : Glucose Dash Mini), choisir cette source dans ses réglages Garmin Connect, puis l'ajouter à une page de données de l'Edge.
+4. Vérifier l'âge de la valeur à l'arrêt, puis sur une sortie courte.
+
+| Réglage Juggluco | GlycoLab | Champ sans secret | Exposition |
+|---|---|---|---|
+| Secret de 8 caractères ou plus, « Local seulement » coché | oui | non (403) | téléphone seul |
+| Sans secret, « Local seulement » décoché | oui | oui | tout le réseau Wi-Fi |
+| Sans secret, « Local seulement » coché | non | oui | téléphone seul |
+
+Tableau établi par lecture du code de Juggluco (`watchserver.cpp`, révision 81f5968), pas par essai sur téléphone.

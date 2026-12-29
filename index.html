@@ -55,6 +55,7 @@
         </div>
 
         <div class="top-actions">
+          <button class="btn btn-sm" id="profileBadge" title="Changer de profil" hidden></button>
           <button class="btn-icon" id="themeToggleBtn" title="Basculer Bio-Atelier / Cockpit Nocturne">◐</button>
           <button class="btn-icon" id="openHelpIndexBtn" title="Guide & Aide physiologique">?</button>
           <button class="btn btn-ai" id="openAiDrawerBtn" title="Coach IA Gemini">✦ Coach IA</button>
@@ -62,6 +63,7 @@
       </header>
 
       <main class="main-content">
+        <div class="card mb-12" id="medicalBanner" hidden><p class="text-sm"><strong>Diabète ou traitement déclaré.</strong> Les repères de GlycoLab viennent de sportifs sans diabète. Ne réglez aucun traitement et ne traitez aucune hypoglycémie d'après cette application : suivez votre équipe soignante, et contrôlez au doigt en cas de doute.</p></div>
         <!-- Demo / Quickstart Banner -->
         <div class="demo-banner" id="demoBanner">
           <div>
@@ -219,7 +221,7 @@
             <div>
               <span class="section-index">05 // REPAS HORS VÉLO &amp; DIGESTION</span>
               <h2 class="section-title">Journal, Volumes &amp; Phénotypage</h2>
-              <p class="section-sub">Mode Express 10s au quotidien • Mode Quantitatif pour vos repas tests • Zéro viande optimisé leucine</p>
+              <p class="section-sub">Mode Express 10s au quotidien • Mode Quantitatif pour vos repas tests • Protéines et leucine</p>
             </div>
             <div class="mode-switch" id="mealModeSwitch">
               <button class="active" data-mode="express">⚡ Express (10s)</button>
@@ -637,6 +639,11 @@
             <div class="card-head"><span class="card-label">CONSTATS ET PISTES <button class="help-btn" data-help="indices">?</button></span></div>
             <div id="findingsList" class="findings"></div>
           </div>
+          <div class="card mb-12" id="balanceCard" hidden>
+            <div class="card-head"><span class="card-label">RÉÉQUILIBRAGE HORS EFFORT</span></div>
+            <div id="balanceBox"></div>
+            <p class="text-xs text-muted mt-8">En mg/dL, sorties et heure suivante exclues. Repère : chez des adultes sans diabète, environ 96 % du temps entre 70 et 140 (Shah 2019, médiane sur 24 h). Un capteur ne pose pas de diagnostic : c'est le rôle d'une glycémie à jeun en laboratoire.</p>
+          </div>
           <div class="card mb-12">
             <div class="card-head"><span class="card-label">NUITS, 0H À 6H</span></div>
             <div id="nightsChart"></div>
@@ -773,6 +780,33 @@
             </div>
           </div>
 
+          <div class="grid grid-2 mb-12">
+            <div class="card" id="profilesCard">
+              <div class="card-head"><span class="card-label">PROFILS</span></div>
+              <div class="form-row-2">
+                <div class="field"><label for="profileName">Nom de ce profil</label><input type="text" id="profileName" maxlength="40" autocomplete="off" /></div>
+                <div class="field"><label for="profileSensor">Capteur</label><input type="text" id="profileSensor" maxlength="40" placeholder="Ex. FreeStyle Libre 3" /></div>
+              </div>
+              <div class="field mt-8"><label for="profileGoal">Objectif</label><select id="profileGoal"><option value="perf">Alimentation à l'effort</option><option value="equilibre">Rééquilibrer la glycémie hors effort</option></select></div>
+              <div class="field mt-8"><label for="profileDiet">Régime alimentaire</label><select id="profileDiet"></select></div>
+              <label class="text-sm mt-8" style="display:block"><input type="checkbox" id="profileMeds" /> Diabète, ou traitement qui fait baisser la glycémie</label>
+              <button class="btn btn-sm btn-primary mt-8" id="saveIdentityBtn">Enregistrer ce profil</button>
+              <div class="divider"></div>
+              <div class="field"><label for="profileSelect">Ouvrir un autre profil</label><select id="profileSelect"></select></div>
+              <div class="flex-wrap mt-8"><button class="btn btn-sm" id="openProfileBtn">Ouvrir</button><button class="btn btn-sm" id="deleteProfileBtn" hidden>Supprimer ce profil</button></div>
+              <div class="field mt-8"><label for="newProfileName">Ajouter une personne</label><input type="text" id="newProfileName" maxlength="40" placeholder="Prénom" autocomplete="off" /></div>
+              <button class="btn btn-sm mt-8" id="createProfileBtn">Créer et ouvrir</button>
+              <p class="text-xs text-muted mt-8">Données, clés et Gist sont séparés, mais sans mot de passe : quiconque utilise ce navigateur peut ouvrir tous les profils. Sur son propre téléphone, la deuxième personne n'a pas besoin d'en créer un.</p>
+            </div>
+            <div class="card">
+              <div class="card-head"><span class="card-label">GLYCÉMIE EN DIRECT SUR GARMIN EDGE</span></div>
+              <p class="text-sm">L'Edge interroge Juggluco à travers Garmin Connect, sur le même téléphone. Il faut un champ Connect IQ compatible « xDrip / Juggluco ».</p>
+              <p class="text-xs text-muted mt-8"><strong>Avec secret, « Local seulement » coché</strong> : le plus fermé, mais les champs qui n'envoient pas de secret sont refusés.<br /><strong>Sans secret, « Local seulement » décoché</strong> : GlycoLab et ces champs lisent tous les deux, mais tout appareil du même Wi-Fi peut lire vos glycémies.</p>
+              <button class="btn btn-sm btn-primary mt-8" id="edgeCheckBtn">Tester la lecture pour l'Edge</button>
+              <div class="text-xs mono text-muted mt-8" id="edgeCheckLog"></div>
+            </div>
+          </div>
+
           <!-- API Settings Grid: Intervals.icu + GitHub Gist + Gemini Coach + Athlete Profile -->
           <div class="grid grid-2">
             <!-- Intervals.icu -->
@@ -888,7 +922,7 @@
     <div class="drawer-body" style="display:flex;flex-direction:column">
       <div class="pill-group mb-12" id="aiQuickPrompts">
         <button class="pill-btn" data-prompt="Analyse ma journée et ma nuit CGM, et dis-moi quoi privilégier sur mes prochains repas, sans pesée.">Analyse du jour</button>
-        <button class="pill-btn" data-prompt="Analyse l'impact de ma digestion (GI et FODMAPs) sur ma HRV et mon Handgrip sur mes données actuelles, et propose 3 ajustements concrets sans viande.">Audit Digestion → Forme</button>
+        <button class="pill-btn" data-prompt="Analyse l'impact de ma digestion (GI et FODMAPs) sur ma HRV et mon Handgrip sur mes données actuelles, et propose 3 ajustements concrets adaptés à mon régime.">Audit Digestion → Forme</button>
         <button class="pill-btn" data-prompt="Planifie ma nutrition pré-sortie (veille + matin) et mes bidons/gels pour ma prochaine grosse séance prévue.">Planifier demain</button>
       </div>
       <div class="chat-log" id="aiChatLog" style="flex:1;overflow-y:auto">
@@ -906,6 +940,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Scripts -->
+  <script src="./js/profiles.js"></script>
   <script src="./js/help-data.js"></script>
   <script src="./js/engine-cgm.js"></script>
   <script src="./js/engine-ride.js"></script>

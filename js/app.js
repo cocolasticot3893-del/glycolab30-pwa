@@ -4,7 +4,11 @@
 
 (function () {
   // v2 : clé distincte de la v1, que le module GlycoLab de Sport Hub relit et réécrit avec sa propre copie
-  const STORAGE_KEY = "glycolab_state_v2";
+  const P = window.GlycoProfiles;
+  const PROFILE_ID = P.read().active;
+  const IS_MAIN = PROFILE_ID === P.MAIN;
+  // Figée au chargement : un autre onglet peut changer de profil sans détourner les écritures de celui-ci
+  const STORAGE_KEY = P.keyOf(PROFILE_ID);
   const LEGACY_KEY = "glycolab30_state_v1";
 
   function todayKey() {
@@ -21,7 +25,10 @@
       profile: {
         startDate: today,
         weightKg: 70,
-        bodyFatPct: 10
+        bodyFatPct: 10,
+        diet: "peu",      // valeurs des sauvegardes d'avant les profils ; freshState() les remplace pour un nouvel arrivant
+        sensor: "FreeStyle Libre 2",
+        glucoseMeds: false // diabète ou traitement hypoglycémiant déclaré
       },
       settings: {
         theme: "atelier", // "atelier" | "nocturne"
@@ -73,6 +80,17 @@
     };
   }
 
+  /* Personne qui ouvre GlycoLab pour la première fois : aucun réglage hérité d'un autre athlète */
+  function freshState() {
+    const s = defaultState();
+    s.newcomer = true;
+    s.profile.diet = "";
+    s.profile.sensor = "";
+    s.evo.params.personalGNB = 90; // repère de départ neutre, choisi pour l'application
+    s.strategy = { ...P.START_STRATEGY };
+    return s;
+  }
+
   const { packPoints, unpackPoints } = window.GlycoCGM;
 
   function serialize(s) {
@@ -120,8 +138,8 @@
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY);
-      return raw ? hydrate(JSON.parse(raw)) : defaultState();
+      const raw = localStorage.getItem(STORAGE_KEY) || (IS_MAIN ? localStorage.getItem(LEGACY_KEY) : null);
+      return raw ? hydrate(JSON.parse(raw)) : freshState();
     } catch (_) {
       return defaultState();
     }
@@ -129,6 +147,7 @@
 
   /* Synchronisation bidirectionnelle avec le coffre-fort partagé Sport Hub */
   function readGlobalVaultFallback() {
+    if (!IS_MAIN) return { icuAthleteId: "", icuApiKey: "", geminiApiKey: "", llmModel: "" };
     let vault = {};
     try {
       const raw = localStorage.getItem("GLOBAL_ATHLETE_VAULT_V1");
@@ -148,6 +167,7 @@
   }
 
   function writeGlobalVaultPatch(patch) {
+    if (!IS_MAIN) return;
     let current = {};
     try {
       const raw = localStorage.getItem("GLOBAL_ATHLETE_VAULT_V1");
@@ -212,6 +232,7 @@
   ]).map((id) => ({ id, displayName: id }));
 
   let state = loadState();
+  let closing = false; // profil supprimé : plus aucune écriture avant le rechargement
   let mealMode = "express";
   let currentMealGi = 0;
   let currentMealFodmap = "Basse";
@@ -221,6 +242,7 @@
   let timerRemainingSec = 0;
 
   function saveState(changed = true) {
+    if (closing) return;
     if (changed) state.rev = (state.rev || 0) + 1;
     window.GlycoCurves?.setState(state);
     try {
@@ -398,6 +420,11 @@
     };
   }
 
+  function athleteBrief() {
+    const p = state.profile, S = window.GlycoFuel.strategyOf(state.strategy);
+    return { weightKg: p.weightKg, diet: P.DIETS[p.diet] || P.DIETS[""], sensor: p.sensor || "non précisé", glucoseMeds: !!p.glucoseMeds, rebalance: (state.style || {}).goal === "equilibre", strategy: `${S.courte} g/h en endurance courte, ${S.longue} en longue, ${S.tempo} en tempo, ${S.intense} en intense, ${S.max} autour d'un effort max` };
+  }
+
   async function sendAiPrompt(question) {
     const log = $("aiChatLog");
     const uDiv = document.createElement("div");
@@ -417,7 +444,8 @@
         resolveGeminiKey(),
         resolveGeminiModel(),
         question,
-        ctx
+        ctx,
+        athleteBrief()
       );
       // Lightweight safe markdown formatting
       aDiv.innerHTML = esc(resp)
@@ -432,6 +460,7 @@
   /* ---------------- RENDER ALL VIEWS ---------------- */
   function renderAll() {
     applyTheme();
+    renderProfiles();
     const dk = state.activeDate;
     const dayNum = getDayNumber(dk);
     const clampedDay = Math.max(1, Math.min(30, dayNum));
@@ -548,7 +577,7 @@
         detail = `GNB ${dayCGM?.gnb ?? "—"} mg/dL (corridor ${pGNB - 10}–${pGNB + 10}) • CV% ${dayCGM?.cv ?? "—"} % • GI ${maxGI}/5.`;
       }
 
-      if (weighed) directives.push(`Hors vélo aujourd'hui : viser ${budget.targetOffBikeG} g de glucides (${budget.remainingOffBikeG} g restants) + ${budget.targetProteinG} g protéines (sans viande).`);
+      if (weighed) directives.push(`Hors vélo aujourd'hui : viser ${budget.targetOffBikeG} g de glucides (${budget.remainingOffBikeG} g restants) + ${budget.targetProteinG} g protéines${state.profile.diet && state.profile.diet !== "omni" ? ` (${P.DIETS[state.profile.diet]})` : ""}.`);
       const suspectNight = (dayCGM?.artefacts || []).filter((e) => e.kind === "compression" && new Date(e.nadirTs).getHours() < 7).length;
       if (suspectNight) directives.push(`${suspectNight} creux nocturne${suspectNight > 1 ? "s" : ""} trop abrupt${suspectNight > 1 ? "s" : ""} pour être fiable${suspectNight > 1 ? "s" : ""} (capteur probablement comprimé) : écarté${suspectNight > 1 ? "s" : ""} du calcul.`);
       if (budget.next1Event && budget.next1Event.estimatedKj >= 2400) {
@@ -1218,6 +1247,7 @@
   function withoutSecrets(s) {
     const out = serialize(s);
     out.settings = { ...out.settings };
+    out.owner = profileName();
     for (const k of SECRET_KEYS) out.settings[k] = "";
     return out;
   }
@@ -1231,8 +1261,60 @@
     return next;
   }
 
+  /* ---------------- PROFILS ---------------- */
+  function refuseForeignSensor(points) {
+    const owner = P.ownerOf(points, state.isDemo ? [] : state.cgmPoints, PROFILE_ID);
+    if (owner) throw new Error(`Ce capteur appartient déjà à « ${P.label(owner)} » : rien n'a été importé.`);
+  }
+  /* Remplacement complet (JSON, Pull) : vrai si l'on peut continuer */
+  function confirmSamePerson(next) {
+    refuseForeignSensor(next.cgmPoints);
+    const why = P.mismatch({ name: profileName(), points: state.isDemo ? [] : state.cgmPoints }, { name: next.owner, points: next.cgmPoints });
+    return !why || confirm(`Attention : ${why}. Remplacer quand même toutes les données de ce profil ?`);
+  }
+  const fileTag = () => { const n = profileName().normalize("NFD").replace(/[^A-Za-z0-9]+/g, ""); return n ? `${n}_` : ""; };
+  const profileName = () => P.read().list.find((p) => p.id === PROFILE_ID)?.name || "";
+
+  function renderProfiles() {
+    const reg = P.read(), name = profileName();
+    $("profileBadge").hidden = reg.list.length < 2 && !name;
+    $("profileBadge").textContent = name || "Principal";
+    $("medicalBanner").hidden = !state.profile.glucoseMeds;
+    $("profileSelect").innerHTML = reg.list.map((p) => `<option value="${esc(p.id)}" ${p.id === PROFILE_ID ? "selected" : ""}>${esc(P.label(p))}${p.id === PROFILE_ID ? " (ouvert)" : ""}</option>`).join("");
+    $("deleteProfileBtn").hidden = IS_MAIN;
+    $("profileName").value = name;
+    $("profileDiet").innerHTML = Object.entries(P.DIETS).map(([k, l]) => `<option value="${k}" ${k === (state.profile.diet || "") ? "selected" : ""}>${esc(l)}</option>`).join("");
+    $("profileGoal").value = (state.style || {}).goal || "perf";
+    $("profileSensor").value = state.profile.sensor || "";
+    $("profileMeds").checked = !!state.profile.glucoseMeds;
+  }
+
+  function bindProfiles() {
+    const open = (id) => { P.activate(id); location.reload(); };
+    $("saveIdentityBtn").addEventListener("click", () => {
+      const name = $("profileName").value.trim();
+      if (P.read().list.some((p) => p.id !== PROFILE_ID && P.label(p).toLowerCase() === name.toLowerCase())) { toast("Ce nom est déjà utilisé.", "amber"); return; }
+      P.rename(PROFILE_ID, name);
+      Object.assign(state.profile, { diet: $("profileDiet").value, sensor: $("profileSensor").value.trim(), glucoseMeds: $("profileMeds").checked });
+      if ($("profileGoal").value !== ((state.style || {}).goal || "perf")) { state.style = { ...(state.style || {}), goal: $("profileGoal").value }; state.prefsAt = Date.now(); }
+      saveState(); renderAll(); toast("Profil enregistré.", "moss");
+    });
+    $("openProfileBtn").addEventListener("click", () => { if ($("profileSelect").value !== PROFILE_ID) open($("profileSelect").value); });
+    $("createProfileBtn").addEventListener("click", () => {
+      try { open(P.create($("newProfileName").value)); } catch (e) { toast(e.message, "amber"); }
+    });
+    $("deleteProfileBtn").addEventListener("click", () => {
+      if (!confirm(`Supprimer « ${profileName()} » et toutes ses données de cet appareil ? Exportez d'abord un backup JSON : c'est définitif.`)) return;
+      closing = true;
+      P.remove(PROFILE_ID);
+      location.reload();
+    });
+    $("profileBadge").addEventListener("click", () => { switchTab("labo"); $("profilesCard").scrollIntoView({ block: "start" }); });
+  }
+
   /* ---------------- ENTRÉES CGM ---------------- */
   function ingestCGM(parsed, keepDate = false) {
+    refuseForeignSensor(parsed.points);
     if (state.isDemo) { state.isDemo = false; purgeDemo(state); }
     const empty = !state.cgmPoints.length;
     state.cgmPoints = window.GlycoCGM.mergePoints(state.cgmPoints, parsed.points);
@@ -1308,13 +1390,17 @@
     for (const r of state.rides) {
       if (r.icuId && (r.carbsGH != null || r.giScore != null || r.rpe != null || r.testArm)) notes[r.icuId] = { at: r.notedAt || 0, carbsGH: r.carbsGH ?? null, carbsSource: r.carbsSource || "", totalCarbsG: r.totalCarbsG ?? null, giScore: r.giScore ?? null, rpe: r.rpe ?? null, testArm: r.testArm || "", armPlanned: !!r.armPlanned };
     }
-    return { v: 1, cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, meals: state.meals, dayNotes: state.dayNotes || {}, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {}, plannedArm: state.plannedArm || null } };
+    return { v: 1, who: profileName(), cgm: packPoints(state.cgmPoints), fuelLog: state.fuelLog, fuelDeleted: state.fuelDeleted || [], notes, meals: state.meals, dayNotes: state.dayNotes || {}, eventTags: state.eventTags || {}, answered: state.answered || {}, prefsAt: state.prefsAt || 0, prefs: { style: state.style || {}, products: state.products || [], strategy: state.strategy || {}, plannedArm: state.plannedArm || null } };
   }
 
   /* Union des deux appareils ; à conflit, la note la plus récente gagne */
-  function mergeLink(remote) {
+  function mergeLink(remote, silent) {
     const before = JSON.stringify(linkPayload());
     const pts = unpackPoints(remote.cgm);
+    // La fusion est irréversible : tout vérifier avant de toucher à l'état
+    refuseForeignSensor(pts);
+    const why = P.mismatch({ name: profileName(), points: state.cgmPoints }, { name: remote.who, points: pts });
+    if (why && (silent || !confirm(`Attention : ${why}. Ce Gist est peut-être celui d'une autre personne. Fusionner quand même ?`))) throw new Error(`Liaison arrêtée : ${why}. Vérifiez le Gist ID.`);
     if (pts.length) ingestCGM({ points: pts }, true);
     const dead = new Set([...(state.fuelDeleted || []), ...(remote.fuelDeleted || [])]);
     const byId = new Map([...(remote.fuelLog || []), ...state.fuelLog].map((x) => [x.id, x]));
@@ -1334,7 +1420,9 @@
     state.dayNotes = days;
     state.eventTags = { ...(remote.eventTags || {}), ...(state.eventTags || {}) };
     state.answered = { ...(remote.answered || {}), ...(state.answered || {}) };
-    if ((remote.prefsAt || 0) > (state.prefsAt || 0) && remote.prefs) { Object.assign(state, remote.prefs); state.prefsAt = remote.prefsAt; }
+    // Nouvel appareil d'un athlète connu : ses réglages remplacent ceux d'un nouvel arrivant
+    if (((remote.prefsAt || 0) > (state.prefsAt || 0) || (state.newcomer && !state.prefsAt)) && remote.prefs) { Object.assign(state, remote.prefs); state.prefsAt = remote.prefsAt || 0; }
+    delete state.newcomer;
     return JSON.stringify(linkPayload()) !== before;
   }
 
@@ -1345,7 +1433,7 @@
     linkBusy = true;
     try {
       const remote = s.gistId ? await window.GlycoAPIs.linkPull(s.gistToken, s.gistId) : null;
-      const changed = remote ? mergeLink(remote) : false;
+      const changed = remote ? mergeLink(remote, silent) : false;
       const mine = linkPayload();
       // Notes de sorties que cet appareil n'a pas encore : les conserver dans l'envoi
       if (remote) mine.notes = { ...(remote.notes || {}), ...mine.notes };
@@ -1479,7 +1567,9 @@
       if (!confirm("Effacer les données de démonstration et repartir vierge à votre J1 ? (Vos clés API sont conservées)")) return;
       const keepSettings = { ...state.settings };
       const keepProfile = { ...state.profile, startDate: todayKey() };
+      const { strategy, prefsAt, newcomer } = state;
       state = defaultState();
+      Object.assign(state, { strategy, prefsAt }, newcomer ? { newcomer } : {});
       state.settings = keepSettings;
       state.profile = keepProfile;
       saveState();
@@ -1548,7 +1638,8 @@
           });
         }
         const est = await window.GlycoAPIs.estimateMealWithGemini(
-          resolveGeminiKey(), resolveGeminiModel(), desc, b64, mime
+          resolveGeminiKey(), resolveGeminiModel(), desc, b64, mime,
+          P.DIETS[state.profile.diet] || P.DIETS[""]
         );
         setMealMode("quant");
         $("mealName").value = est.name || desc;
@@ -1717,7 +1808,7 @@
     // Export J30 Season Passport (.md)
     $("exportPassportMdBtn").addEventListener("click", () => {
       const md = window.GlycoEvo.generatePassportMarkdown(state);
-      downloadFile(`Passeport_GlycoLab30_${todayKey()}.md`, md, "text/markdown");
+      downloadFile(`Passeport_GlycoLab30_${fileTag()}${todayKey()}.md`, md, "text/markdown");
       toast("Passeport Métabolique J30 téléchargé (.md) !", "moss");
     });
 
@@ -1743,23 +1834,31 @@
       e.target.value = "";
     });
 
+    $("edgeCheckBtn").addEventListener("click", async () => {
+      $("edgeCheckLog").textContent = "Lecture…";
+      const r = await window.GlycoAPIs.edgeCheck($("cfgJuggUrl").value.trim());
+      $("edgeCheckLog").textContent = `${r.ok ? "✓" : "✕"} ${r.message}`;
+    });
+
     for (const id of ["railJuggBtn", "curvesJuggBtn", "laboJuggBtn"]) $(id).addEventListener("click", () => syncJuggluco());
 
     // JSON Backup & Restore
     $("exportAllJsonBtn").addEventListener("click", () => {
-      downloadFile(`GlycoLab30_Backup_${todayKey()}.json`, JSON.stringify(withoutSecrets(state)), "application/json");
+      downloadFile(`GlycoLab30_Backup_${fileTag()}${todayKey()}.json`, JSON.stringify(withoutSecrets(state)), "application/json");
       toast("Backup JSON complet exporté !", "moss");
     });
     $("importAllJsonInput").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       try {
-        state = keepSecrets(hydrate(JSON.parse(await file.text())), state);
+        const next = hydrate(JSON.parse(await file.text()));
+        if (!confirmSamePerson(next)) { e.target.value = ""; return; }
+        state = keepSecrets(next, state);
         saveState();
         renderAll();
         toast("Sauvegarde restaurée avec succès !", "moss");
       } catch (err) {
-        toast("Fichier JSON invalide.", "amber");
+        toast(err instanceof SyntaxError ? "Fichier JSON invalide." : err.message, "amber");
       }
       e.target.value = "";
     });
@@ -1949,9 +2048,11 @@
       if (!token || !gistId) { toast("Renseignez votre Token et votre Gist ID.", "amber"); return; }
       try {
         const remote = await window.GlycoAPIs.gistPull(token, gistId);
+        const next = hydrate(remote);
+        if (!confirmSamePerson(next)) return;
         state.settings.gistToken = token;
         state.settings.gistId = gistId;
-        state = keepSecrets(hydrate(remote), state);
+        state = keepSecrets(next, state);
         state.settings.gistLastSync = new Date().toLocaleString("fr-FR");
         saveState();
         renderAll();
@@ -1968,6 +2069,7 @@
         return;
       }
       if (
+        !IS_MAIN ? false :
         e.key === "GLOBAL_ATHLETE_VAULT_V1" ||
         e.key === "INTERVALS_ATHLETE_ID" ||
         e.key === "INTERVALS_API_KEY" ||
@@ -2006,7 +2108,8 @@
   }
 
   bindEvents();
-  window.GlycoCurves.init(() => state, { save: saveState, rerender: renderAll, toast, switchTab, download: downloadFile });
+  bindProfiles();
+  window.GlycoCurves.init(() => state, { save: saveState, rerender: renderAll, toast, switchTab, download: downloadFile, isMain: IS_MAIN, fileTag, profileName });
   if (state.demoPurged) {
     toast(`${state.demoPurged.toLocaleString("fr-FR")} éléments de démonstration mêlés à vos données ont été retirés.`, "amber");
     delete state.demoPurged;

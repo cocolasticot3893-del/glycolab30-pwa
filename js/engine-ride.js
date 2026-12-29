@@ -71,7 +71,7 @@ window.GlycoRide = (function () {
     if (gh <= 120) return "étayé par des essais contrôlés";
     return "pratique de terrain, bénéfice non démontré";
   }
-  function fuelLadder(rows) {
+  function fuelLadder(rows, floor = 90, cap = Infinity) {
     const grp = { endurance: ["courte", "longue"], intense: ["tempo", "intense"] };
     return Object.entries(grp).map(([key, list]) => {
       const mine = rows.filter((x) => list.includes(x.o.cls) && x.o.carbsGH != null && x.o.durMin >= 75);
@@ -81,7 +81,7 @@ window.GlycoRide = (function () {
         return { gh, n: at.length, ok: known.filter((x) => x.o.gi <= 1 && !x.o.discomfort).length, bad: known.filter((x) => x.o.gi >= 2 || x.o.discomfort).length, evidence: evidence(gh) };
       });
       const valid = Math.max(0, ...steps.filter((s) => s.ok >= 2 && s.ok > s.bad).map((s) => s.gh));
-      return { key, steps, valid: valid || null, next: STEPS.find((g) => g > valid && g >= 90) || null };
+      return { key, steps, valid: valid || null, next: STEPS.find((g) => g > valid && g >= Math.min(90, floor) && g <= cap) || null };
     });
   }
 
@@ -469,32 +469,68 @@ window.GlycoRide = (function () {
       A: "Une prise de 25 à 45 g toutes les 30 à 40 min.",
       B: "Une prise de 12 à 20 g toutes les 10 à 15 min, même débit horaire.",
       keep: "Même produits, même débit, sortie d'au moins 2 h 30." },
-    { id: "S3", title: "Matin de vélo : ordre du petit-déjeuner", metric: "Creux des 45 premières minutes", unit: "mg/dL", better: "haut", useful: 10, spread: 10, noise: 23.5, evidence: { m: 5, s: 10, url: "https://doi.org/10.1080/17461391.2023.2233468", text: "48 799 prises analysées : les hypoglycémies de début d'effort se concentrent quand on mange 30 à 90 min avant. Sens étayé, ampleur de +5 mg/dL supposée." },
+    { id: "S3", goal: "perf", title: "Matin de vélo : ordre du petit-déjeuner", metric: "Creux des 45 premières minutes", unit: "mg/dL", better: "haut", useful: 10, spread: 10, noise: 23.5, evidence: { m: 5, s: 10, url: "https://doi.org/10.1080/17461391.2023.2233468", text: "48 799 prises analysées : les hypoglycémies de début d'effort se concentrent quand on mange 30 à 90 min avant. Sens étayé, ampleur de +5 mg/dL supposée." },
       get: (r) => r.a.startLow?.g,
       A: "Habitude : café, agave, cacahuète et banane au lever, crème de riz ensuite.",
       B: "Crème de riz d'abord, dès le lever. Café et cacahuète après. Banane gardée pour les 10 dernières minutes ou le début de la sortie.",
       keep: "Mêmes aliments, mêmes quantités, même délai entre lever et départ, première heure en endurance." },
-    { id: "S4", title: "Endurance longue : 90 ou 110 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", useful: 8, spread: 10, noise: 10, evidence: null,
+    { id: "S4", goal: "perf", title: "Endurance longue : 90 ou 110 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", useful: 8, spread: 10, noise: 10, evidence: null,
       get: (r) => r.a.drift,
       A: "90 g/h, glucose et fructose à 1:0,8.",
       B: "110 g/h, même recette, eau ajustée à 1 L par heure environ.",
       keep: "Sortie de 3 h 30 ou plus, même puissance. Le vrai juge est ailleurs : ventre, faim au retour, HRV et handgrip du lendemain (tableau Courbes)." },
-    { id: "S5", title: "Dîner après une grosse sortie", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "haut", useful: 4, spread: 5, noise: 8, evidence: null,
+    { id: "S5", goal: "perf", title: "Dîner après une grosse sortie", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "haut", useful: 4, spread: 5, noise: 8, evidence: null,
       get: (r) => r.night?.mean,
       A: "Dîner libre, selon la faim.",
       B: "Une grosse portion de féculents en plus, étalée si besoin, et une collation avant le coucher.",
       keep: "Sortie de plus de 2 400 kJ. Éviter de dormir sur le bras du capteur." },
-    { id: "S6", title: "Recette à haut débit : boisson ou hydrogel", metric: "Gêne digestive (0 à 5)", unit: "pt", better: "bas", useful: 0.5, spread: 0.8, noise: 1, evidence: { m: 0, s: 0.5, url: "https://doi.org/10.1139/apnm-2019-0802", text: "À vélo et à 68 g/h, l'hydrogel n'apportait rien : pas de gain attendu. Votre débit est plus élevé, donc à vérifier." },
+    { id: "S6", goal: "perf", title: "Recette à haut débit : boisson ou hydrogel", metric: "Gêne digestive (0 à 5)", unit: "pt", better: "bas", useful: 0.5, spread: 0.8, noise: 1, evidence: { m: 0, s: 0.5, url: "https://doi.org/10.1139/apnm-2019-0802", text: "À vélo et à 68 g/h, l'hydrogel n'apportait rien : pas de gain attendu. Votre débit est plus élevé, donc à vérifier." },
       get: (r) => (r.o.giKnown ? r.o.gi : null),
       A: "Boisson 1:0,8 classique.",
       B: "Hydrogel maison 1:0,8, eau peu calcaire, préparé la veille.",
       keep: "Même débit (110 g/h ou plus), même volume d'eau, au moins 2 h 30. Noter le ventre après chaque sortie." },
-    { id: "S7", title: "Crème de riz : sucre de coco ou fructose", metric: "Effort perçu (RPE)", unit: "pt", better: "bas", useful: 0.5, spread: 0.8, noise: 1.2, evidence: { m: 0.2, s: 0.6, url: "https://doi.org/10.1123/ijsnem.2022-0067", text: "8 cyclistes : environ 5 % d'endurance en plus avec riz et fructose, mais contre du glucose, pas du sucre de coco, et sans mesure du RPE dans le résumé. Effet attendu réduit à 0,2 point, supposé." },
+    { id: "S7", goal: "perf", title: "Crème de riz : sucre de coco ou fructose", metric: "Effort perçu (RPE)", unit: "pt", better: "bas", useful: 0.5, spread: 0.8, noise: 1.2, evidence: { m: 0.2, s: 0.6, url: "https://doi.org/10.1123/ijsnem.2022-0067", text: "8 cyclistes : environ 5 % d'endurance en plus avec riz et fructose, mais contre du glucose, pas du sucre de coco, et sans mesure du RPE dans le résumé. Effet attendu réduit à 0,2 point, supposé." },
       get: (r) => r.o.rpe,
       A: "Crème de riz avec sucre de coco.",
       B: "Crème de riz avec la même quantité de fructose.",
-      keep: "Même ordre du petit-déjeuner, même portion de riz, sorties longues de puissance semblable. La glycémie ne départage pas : dans l'essai riz + fructose, elle était identique alors que l'endurance montait d'environ 5 %." }
+      keep: "Même ordre du petit-déjeuner, même portion de riz, sorties longues de puissance semblable. La glycémie ne départage pas : dans l'essai riz + fructose, elle était identique alors que l'endurance montait d'environ 5 %." },
+    /* Objectif « rééquilibrer » : mêmes règles de preuve, mais des consignes et un sens de lecture propres */
+    { id: "E1", goal: "equilibre", title: "Soir de sortie : marcher après le dîner", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "bas", useful: 4, spread: 5, noise: 8, evidence: null,
+      get: (r) => r.night?.mean,
+      A: "Dîner habituel, puis soirée assise.",
+      B: "Même dîner, puis 10 à 15 min de marche dans la demi-heure.",
+      keep: "Même dîner, même heure, sorties semblables. La marche agit surtout sur le pic après repas : un effet sur la nuit n'est pas acquis." },
+    { id: "E2", goal: "equilibre", title: "Soir de sortie : ordre du dîner", metric: "Moyenne de la nuit 0h-6h", unit: "mg/dL", better: "bas", useful: 4, spread: 5, noise: 8, evidence: null,
+      get: (r) => r.night?.mean,
+      A: "Dîner dans l'ordre habituel.",
+      B: "Légumes et protéines d'abord, féculents et sucré à la fin.",
+      keep: "Mêmes aliments, mêmes quantités, même heure. Ne pas réduire les féculents après une grosse sortie." },
+    { id: "E3", goal: "equilibre", title: "Avant de rouler : moment du dernier apport", metric: "Creux des 45 premières minutes", unit: "mg/dL", better: "haut", useful: 10, spread: 10, noise: 23.5, evidence: null,
+      get: (r) => r.a.startLow?.g,
+      A: "Dernier apport au moment habituel.",
+      B: "Dernier apport au moins 2 h avant, ou dans les 10 dernières minutes ; rien de sucré entre les deux.",
+      keep: "Mêmes aliments, première heure en endurance." },
+    { id: "E4", goal: "equilibre", title: "Endurance longue : 60 ou 80 g/h", metric: "Dérive première → dernière heure", unit: "mg/dL", better: "haut", useful: 8, spread: 10, noise: 10, evidence: null,
+      get: (r) => r.a.drift,
+      A: "60 g/h.",
+      B: "80 g/h, glucose et fructose à 1:0,8.",
+      keep: "Sortie de 3 h ou plus, même puissance. Regarder aussi le ventre et la faim au retour." }
   ];
+
+  const goalOf = (state) => ((state.style || {}).goal === "equilibre" ? "equilibre" : "perf");
+  const testsFor = (goal) => TESTS.filter((t) => !t.goal || t.goal === goal);
+
+  /* Constats lus avec l'objectif « rééquilibrer » : une nuit plus basse sans creux est le but, pas un problème */
+  function adaptFindings(list, goal, nights) {
+    if (goal !== "equilibre") return list;
+    const deep = nights.some((n) => !n.warmup && n.below70 >= 15);
+    const patch = {
+      rebond: { test: "E3" },
+      tenue: { test: "E4", action: "Garder le débit s'il est bien toléré ; comparer 60 et 80 g/h sur les sorties longues." },
+      nuit: deep ? { test: null } : { test: null, title: "Nuit plus basse après une grosse journée : effet recherché", action: "Rien à corriger tant que la nuit reste au-dessus de 70. Garder les féculents au dîner après une grosse sortie." }
+    };
+    return list.map((f) => ({ ...f, ...(patch[f.id] || {}) }));
+  }
 
   /* Bras tiré avant la sortie : posé sur la première sortie qui démarre ensuite */
   function drawArm(t) {
@@ -552,8 +588,8 @@ window.GlycoRide = (function () {
   }
   const posteriorPrior = (e) => ({ p: posterior(0, Infinity, 1, e).p });
 
-  function testResults(rows) {
-    return TESTS.map((t) => {
+  function testResults(rows, goal = "perf") {
+    return testsFor(goal).map((t) => {
       const value = (r) => { const v = r.a ? t.get(r) : null; return Number.isFinite(v) ? v : null; };
       const pick = (arm) => rows.filter((r) => r.o.arm === t.id + "-" + arm).map(value).filter((v) => v != null);
       const A = pick("A"), B = pick("B");
@@ -589,11 +625,11 @@ window.GlycoRide = (function () {
   function buildQuestions(rows, excursions, nights, state, limit = 4) {
     const seen = state.answered || {};
     const fmt = (ts) => new Date(ts).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    const q = [];
+    const q = [], eq = goalOf(state) === "equilibre";
     for (const r of rows) {
       if (!r.a || r.o.carbsGH != null) continue;
       const easy = ["courte", "longue"].includes(r.o.cls);
-      q.push({ id: "fuel_" + r.o.id, ts: r.o.start, kind: "fuel", ref: r.o.id, w: 120, text: `${fmt(r.o.start)}, sortie de ${(r.o.durMin / 60).toFixed(1).replace(".", ",")} h : combien de glucides par heure ?`, choices: easy ? ["45", "60", "70", "80", "90", "100", "110"] : ["70", "90", "100", "110", "120", "130", "150"] });
+      q.push({ id: "fuel_" + r.o.id, ts: r.o.start, kind: "fuel", ref: r.o.id, w: 120, text: `${fmt(r.o.start)}, sortie de ${(r.o.durMin / 60).toFixed(1).replace(".", ",")} h : combien de glucides par heure ?`, choices: eq ? ["0", "30", "45", "60", "75", "90"] : easy ? ["45", "60", "70", "80", "90", "100", "110"] : ["70", "90", "100", "110", "120", "130", "150"] });
     }
     for (const r of rows) {
       for (const [lab, l, base] of [["au départ", r.a?.startLow, r.o.start], ["en régime", r.a?.regimeLow, r.o.start], ["après l'arrivée", r.a?.postLow, r.o.end]]) {
@@ -601,6 +637,10 @@ window.GlycoRide = (function () {
       }
     }
     for (const n of nights) if (n.below70 >= 15) q.push({ id: "night_" + n.date, ts: new Date(n.date + "T03:00:00").getTime(), kind: "night", w: 110, text: `Nuit du ${new Date(n.date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}, ${n.below70} % du temps sous 70 : qu'est-ce qui la distinguait ?`, choices: ["Dîner léger", "Alcool", "Dormi sur le capteur", "Réveil avec faim", "Rien de spécial"] });
+    if (eq) {
+      const usable = nights.filter((n) => !n.warmup), mid = median(usable.map((n) => n.mean));
+      if (usable.length >= 4) for (const n of usable) if (n.mean >= mid + 10) q.push({ id: "high_" + n.date, ts: new Date(n.date + "T03:00:00").getTime(), kind: "night", w: 105, text: `Nuit du ${new Date(n.date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}, moyenne ${n.mean} contre ${r0(mid)} d'habitude : qu'est-ce qui la distinguait ?`, choices: ["Dîner tardif", "Beaucoup de féculents", "Dessert ou sucré", "Alcool", "Stress ou mauvais sommeil", "Rien de spécial"] });
+    }
     for (const e of excursions) if (e.ctx !== "sortie" && (!e.tag || seen[e.id]) && !e.meal && e.amp >= 45) q.push({ id: e.id, ts: e.ts, kind: "event", w: 20 + Math.min(60, e.amp / 2), text: `${fmt(e.ts)}, montée de ${e.amp} mg/dL (${e.ctx}) : c'était quoi ?`, choices: EVENT_CHOICES });
     // Au jour le jour : au-delà d'hier, le souvenir ne vaut plus une donnée. L'export garde toutes les questions.
     const y = new Date(); y.setHours(0, 0, 0, 0); y.setDate(y.getDate() - 1);
@@ -609,6 +649,49 @@ window.GlycoRide = (function () {
   }
 
   /* ---------- 10. Repères hors vélo, sans pesée ---------- */
+  /* ---------- Rééquilibrage : tendance hors effort, par blocs de 7 jours ----------
+     Exclut les sorties et l'heure qui suit, le premier jour du capteur et les creux de compression.
+     Un jour compte à partir de 70 % de couverture ; un bloc, à partir de 4 jours. */
+  function balance(points, outings, nights, weeks = 4) {
+    const S = C();
+    if (!points.length) return [];
+    const bad = [
+      ...outings.map((o) => [o.start, o.end + H]),
+      ...S.detectArtefacts(points).map((e) => [e.from, e.to]),
+      ...S.getSensors(points).map((s) => [s.start, s.warmupEnd])
+    ];
+    const key = (d) => S.toDateKey(d.getTime());
+    const noon = new Date(points[points.length - 1].ts); noon.setHours(12, 0, 0, 0);
+    const out = [];
+    for (let w = 0; w < weeks; w++) {
+      const vals = [], ns = [], sensors = new Set();
+      let days = 0, from = null, to = null;
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(noon); d.setDate(d.getDate() - w * 7 - i);
+        const a = new Date(d); a.setHours(0, 0, 0, 0);
+        const b = new Date(d); b.setHours(24, 0, 0, 0);
+        const raw = S.slice(points, a.getTime(), b.getTime() - 1);
+        const slots = new Map(); // moyenne par quart d'heure : 1 min et 15 min pèsent pareil
+        for (const p of raw) {
+          const q = Math.floor((p.ts - a.getTime()) / (15 * MIN));
+          (slots.get(q) || slots.set(q, []).get(q)).push(p);
+        }
+        if (slots.size < 67) continue;
+        const ok = [...slots.values()].map((ps) => ps.filter((p) => !bad.some(([x, y]) => p.ts >= x && p.ts < y))).filter((ps) => ps.length).map((ps) => mean(ps.map((p) => p.g)));
+        if (ok.length < 32) continue;
+        days++; vals.push(...ok);
+        from = key(d); to = to || key(d);
+        const s = S.sensorAt(points, d.getTime());
+        if (s) sensors.add(s.sid);
+        const n = nights.find((x) => x.date === key(d));
+        if (n && !n.warmup) ns.push(n.mean);
+      }
+      if (days < 4) continue;
+      out.push({ from, to, days, sensors: [...sensors], night: ns.length >= 3 ? r0(median(ns)) : null, mean: r0(mean(vals)), over140: Math.round((100 * vals.filter((v) => v > 140).length) / vals.length), below70: Math.round((100 * vals.filter((v) => v < 70).length) / vals.length) });
+    }
+    return out.reverse();
+  }
+
   function offBikeGuides(rows, nights, plannedEvents, dateKey, style = {}) {
     const today = rows.filter((r) => r.o.date === dateKey);
     const kj = today.reduce((a, r) => a + r.o.kj, 0);
@@ -617,6 +700,7 @@ window.GlycoRide = (function () {
     const tomorrow = (plannedEvents || []).find((e) => e.date === C().toDateKey(d.getTime()));
     const night = nights.find((n) => n.date === dateKey);
     const g = [];
+    const eq = style.goal === "equilibre";
     if (night && night.below70 >= 15) g.push({ t: "Nuit basse", d: "Petit-déjeuner glucidique complet et première heure de vélo en endurance. Si le capteur affiche encore moins de 70, contrôle au doigt avant de partir." });
     const bal = today.map((r) => r.bal).filter(Boolean);
     if (bal.length) {
@@ -625,8 +709,14 @@ window.GlycoRide = (function () {
     }
     if (kj >= 2400) g.push({ t: "Grosse journée", d: `Ce soir, 3 poings de féculents cuits au lieu de 2${core >= 39 ? " (sortie chaude : la nuit la plus basse a suivi ce profil)" : ""}, et une collation glucidique si le coucher est à plus de 3 h du dîner.` });
     else if (kj >= 1000) g.push({ t: "Journée moyenne", d: "2 poings de féculents par repas principal, une collation dans l'heure qui suit la sortie." });
+    else if (eq) g.push({ t: "Si vous ne roulez pas", d: "1 à 2 poings de féculents par repas principal selon la faim, le reste en légumes et protéines. Ne pas les supprimer : la recharge après un bloc se fait aussi ces jours-là." });
     else g.push({ t: "Si vous ne roulez pas", d: "2 poings de féculents aux repas principaux, selon la faim : la recharge après un gros bloc se fait aussi ces jours-là. Fruits entiers plutôt que sirop." });
     if (tomorrow && (tomorrow.estimatedKj || 0) >= 2400) g.push({ t: "Demain, sortie longue", d: "Dîner riche en féculents et pauvre en fibres : riz, pommes de terre ou pain blanc plutôt que chou et légumineuses." });
+    if (eq) {
+      g.push({ t: "Ordre du repas", d: "Légumes et protéines d'abord, féculents et sucré à la fin." });
+      g.push({ t: "Après le repas", d: "10 à 15 min de marche dans la demi-heure, surtout après le repas le plus riche en féculents." });
+      g.push({ t: "Sucres rapides", d: "À garder pour le vélo : sirops, jus et boissons sucrées en roulant ou juste après, pas entre les repas." });
+    }
     g.push({ t: "Avant de rouler", d: "Dernier repas au moins 2 h avant. Entre les deux, café sans sirop ; un sucre rapide seulement au moment de partir." });
     g.push({ t: "Protéines", d: "4 prises par jour, une paume chacune : skyr, œufs, soja, whey. L'une d'elles dans l'heure après la sortie." });
     if (style.pace === "étalé") g.push({ t: "Repas étalés", d: "Rien à changer : étaler réduit le pic. Commencer par la part protéines et légumes, finir par les féculents." });
@@ -648,10 +738,10 @@ window.GlycoRide = (function () {
       return { o, a, bal: carbBalance(o), next, night: a ? nights.find((n) => n.date === a.nightKey) || null : null };
     });
     const excursions = findExcursions(state.cgmPoints, outings, state);
-    const val = { outings, rows, nights, excursions, tags: tagStats(excursions), findings: buildFindings(rows, nights, restControl(state.cgmPoints, outings)), tests: testResults(rows), ladder: fuelLadder(rows), questions: buildQuestions(rows, excursions, nights, state) };
+    const val = { outings, rows, nights, excursions, tags: tagStats(excursions), findings: adaptFindings(buildFindings(rows, nights, restControl(state.cgmPoints, outings)), goalOf(state), nights), tests: testResults(rows, goalOf(state)), ladder: fuelLadder(rows, targetFor(state, "longue"), goalOf(state) === "equilibre" ? 90 : Infinity), questions: buildQuestions(rows, excursions, nights, state) };
     memo = { key, val };
     return val;
   }
 
-  return { compareArms, drawArm, applyPlan, overview, buildOutings, analyzeOuting, analyzeNight, buildNights, findPeaks, findExcursions, betaSummary, restControl, buildFindings, testResults, buildQuestions, offBikeGuides, fuelLadder, carbBalance, targetFor, evidence, CLASSES, TESTS, median, rideStart, rideElapsed };
+  return { compareArms, drawArm, applyPlan, overview, buildOutings, analyzeOuting, analyzeNight, buildNights, findPeaks, findExcursions, betaSummary, restControl, buildFindings, testResults, buildQuestions, offBikeGuides, fuelLadder, testsFor, goalOf, adaptFindings, balance, carbBalance, targetFor, evidence, CLASSES, TESTS, median, rideStart, rideElapsed };
 })();

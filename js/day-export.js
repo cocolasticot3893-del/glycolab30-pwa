@@ -147,7 +147,8 @@ window.GlycoExport = (() => {
     add(`- Matin : ${well || "aucune donnée"}`);
     const S = window.GlycoFuel.strategyOf(state.strategy);
     add(`- Débits visés (g/h) : endurance courte ${S.courte}, longue ${S.longue}, tempo ${S.tempo}, intense ${S.intense}, effort max ${S.max}`);
-    if (Object.keys(st).length) add(`- Habitudes déclarées : ${line([["repas", st.pace], ["café", st.coffee], ["entre les repas", st.snack], ["dernier repas avant de rouler", st.last], ["dîner", st.dinner], ["quantités décidées par", st.volume]])}`);
+    if (Object.keys(st).length) add(`- Habitudes déclarées : ${line([["repas", st.pace], ["café", st.coffee], ["entre les repas", st.snack], ["dernier repas avant de rouler", st.last], ["dîner", st.dinner], ["quantités décidées par", st.volume], ["boissons sucrées hors vélo", st.drinks], ["féculents au dîner", st.starch], ["après le repas principal", st.walk]])}`);
+    if (st.goal === "equilibre") add("- Objectif : faire baisser une glycémie jugée haute hors effort, sans sous-alimenter l'entraînement. Juger la nuit et les heures hors vélo, pas les pics à l'effort ; ne pas poser de diagnostic.");
     add(`- Note du jour : ${d.note ? d.note.replace(/\s*\n\s*/g, " / ") : "aucune"}`, "");
 
     add("## 2. Glycémie de la journée");
